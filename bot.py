@@ -760,8 +760,9 @@ DASHBOARD_SETTING_KEYS = {
     "logs_channel_id", "suggestions_channel_id", "automod_channel_id",
     "automod_enabled", "automod_words", "automod_invites", "automod_links",
     "invites_enabled", "levels_enabled", "autorole_id", "staff_role_id",
-    "ticket_category_id", "ticket_panel_title", "ticket_panel_description",
-    "ticket_channel_prefix", "ticket_max_open", "ticket_ping_staff",
+    "ticket_category_id", "ticket_panel_channel_id", "ticket_panel_title", "ticket_panel_description",
+    "ticket_channel_prefix", "ticket_max_open", "ticket_ping_staff", "ticket_custom_categories",
+    "transcript_channel_id", "ratings_channel_id", "automod_words_enabled",
     "economy_enabled", "games_enabled", "ticket_panel_footer", "ticket_nick_label",
 }
 
@@ -819,7 +820,11 @@ async def api_update_guild_settings(request: web.Request) -> web.Response:
     values = payload.get("settings") if isinstance(payload, dict) else None
     if not isinstance(values, dict) or len(values) > 40:
         return web.json_response({"error": "settings_object_required"}, status=400)
-    unknown = [key for key in values if key not in DASHBOARD_SETTING_KEYS]
+    unknown = [
+        key for key in values
+        if key not in DASHBOARD_SETTING_KEYS
+        and not re.fullmatch(r"ticket_type_[a-z0-9_-]{1,32}", key)
+    ]
     if unknown:
         return web.json_response({"error": "unsupported_settings", "keys": unknown}, status=400)
     for key, value in values.items():
