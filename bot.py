@@ -2032,22 +2032,76 @@ async def limpiar(interaction: discord.Interaction, cantidad: app_commands.Range
     await interaction.followup.send(f"Se han eliminado **{len(deleted)}** mensajes.", ephemeral=True)
 
 
-@bot.tree.command(name="lock", description="Bloquea el canal para @everyone.")
+@bot.tree.command(name="lock", description="Bloquea el canal para los miembros.")
 @app_commands.checks.has_permissions(manage_channels=True)
 async def lock(interaction: discord.Interaction, motivo: str = "Canal cerrado temporalmente") -> None:
-    overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
+    if not interaction.guild or not isinstance(interaction.channel, (discord.TextChannel, discord.NewsChannel, discord.ForumChannel)):
+        return await interaction.response.send_message(
+            "Este comando solo funciona en canales de texto, anuncios o foros de un servidor.",
+            ephemeral=True,
+        )
+
+    await interaction.response.defer()
+    everyone = interaction.guild.default_role
+    overwrite = interaction.channel.overwrites_for(everyone)
     overwrite.send_messages = False
-    await interaction.channel.set_permissions(interaction.guild.default_role, overwrite=overwrite, reason=motivo)
-    await interaction.response.send_message(f"🔒 Canal bloqueado por {interaction.user.mention}. Motivo: {motivo}")
+    overwrite.send_messages_in_threads = False
+    overwrite.create_public_threads = False
+    overwrite.create_private_threads = False
+    try:
+        await interaction.channel.set_permissions(
+            everyone, overwrite=overwrite, reason=f"Galaxy Pro: {motivo}"[:500]
+        )
+    except discord.Forbidden:
+        return await interaction.followup.send(
+            "No pude bloquear el canal. Necesito el permiso **Gestionar permisos** o **Gestionar canales**, y mi rol debe estar por encima de los roles afectados.",
+            ephemeral=True,
+        )
+    except discord.HTTPException:
+        return await interaction.followup.send(
+            "Discord no pudo aplicar el bloqueo. Comprueba mis permisos e inténtalo de nuevo.",
+            ephemeral=True,
+        )
+
+    await interaction.followup.send(
+        f"🔒 **Canal bloqueado** por {interaction.user.mention}.\n"
+        f"**Motivo:** {discord.utils.escape_markdown(motivo)}\n"
+        "Se han restringido también los mensajes y la creación de hilos para @everyone."
+    )
 
 
 @bot.tree.command(name="unlock", description="Vuelve a permitir mensajes en el canal.")
 @app_commands.checks.has_permissions(manage_channels=True)
 async def unlock(interaction: discord.Interaction) -> None:
-    overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
+    if not interaction.guild or not isinstance(interaction.channel, (discord.TextChannel, discord.NewsChannel, discord.ForumChannel)):
+        return await interaction.response.send_message(
+            "Este comando solo funciona en canales de texto, anuncios o foros de un servidor.",
+            ephemeral=True,
+        )
+
+    await interaction.response.defer()
+    everyone = interaction.guild.default_role
+    overwrite = interaction.channel.overwrites_for(everyone)
     overwrite.send_messages = None
-    await interaction.channel.set_permissions(interaction.guild.default_role, overwrite=overwrite)
-    await interaction.response.send_message("🔓 Canal desbloqueado.")
+    overwrite.send_messages_in_threads = None
+    overwrite.create_public_threads = None
+    overwrite.create_private_threads = None
+    try:
+        await interaction.channel.set_permissions(
+            everyone, overwrite=overwrite, reason="Galaxy Pro: canal desbloqueado"
+        )
+    except discord.Forbidden:
+        return await interaction.followup.send(
+            "No pude desbloquear el canal. Comprueba que tengo permiso para gestionar los permisos del canal.",
+            ephemeral=True,
+        )
+    except discord.HTTPException:
+        return await interaction.followup.send(
+            "Discord no pudo aplicar el desbloqueo. Inténtalo de nuevo.",
+            ephemeral=True,
+        )
+
+    await interaction.followup.send("🔓 **Canal desbloqueado.** Se restauraron los permisos heredados de @everyone.")
 
 
 @bot.tree.command(name="automod-palabras", description="Consulta, añade o elimina términos del filtro.")
