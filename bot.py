@@ -142,6 +142,10 @@ def database() -> sqlite3.Connection:
             );
             """
         )
+        # Migraciones compatibles con bases de datos ya existentes.
+        ticket_columns = {row["name"] for row in db.execute("PRAGMA table_info(tickets)").fetchall()}
+        if "priority" not in ticket_columns:
+            db.execute("ALTER TABLE tickets ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
         db.commit()
     return db
 
@@ -185,12 +189,20 @@ def embed(
     return result
 
 
-def render_text(template: str, member: discord.Member) -> str:
+def render_text(template: str, member: discord.Member, inviter: discord.User | None = None, invite_code: str | None = None) -> str:
+    joined = member.joined_at
+    created = member.created_at
     replacements = {
         "{user}": member.mention,
         "{username}": discord.utils.escape_markdown(member.display_name),
         "{server}": member.guild.name,
         "{member_count}": str(member.guild.member_count or 0),
+        "{user_id}": str(member.id),
+        "{created_at}": f"<t:{int(created.timestamp())}:D>",
+        "{created_relative}": f"<t:{int(created.timestamp())}:R>",
+        "{joined_at}": f"<t:{int(joined.timestamp())}:F>" if joined else "Desconocido",
+        "{inviter}": inviter.mention if inviter else "Invitación desconocida",
+        "{invite_code}": invite_code or "Desconocido",
     }
     for key, value in replacements.items():
         template = template.replace(key, value)
@@ -433,7 +445,9 @@ class TicketModal(discord.ui.Modal):
             f"{emoji} {label}",
             f"{description}\n\n"
             f"**Usuario:** {interaction.user.mention}\n"
-            f"**Nick / nombre:** {discord.utils.escape_markdown(str(self.nick.value))}\n\n"
+            f"**Nick / nombre:** {discord.utils.escape_markdown(str(self.nick.value))}\n"
+            f"**Prioridad:** Normal\n"
+            f"**Estado:** Abierto · Sin asignar\n\n"
             f"**Información:**\n{discord.utils.escape_markdown(str(self.details.value))}",
             color=card_color,
         )
@@ -824,8 +838,19 @@ async def on_member_join(member: discord.Member) -> None:
     welcome_id = get_setting(guild.id, "welcome_channel_id")
     welcome_channel = guild.get_channel(int(welcome_id)) if welcome_id else None
     if isinstance(welcome_channel, discord.TextChannel):
-        message = get_setting(guild.id, "welcome_text", "¡Bienvenido {user} a **{server}**!")
-        await welcome_channel.send(embed=embed("Bienvenido", render_text(message, member), guild_id=guild.id))
+        message = get_setting(
+            guild.id, "welcome_text",
+            "¡Bienvenido {user} a **{server}**!\n\nEres nuestro miembro **#{member_count}**. "
+            "Esperamos que disfrutes tu estancia. Tu cuenta fue creada {created_relative}.",
+        )
+        card = embed("Bienvenido a la comunidad", render_text(message, member, used_invite.inviter if used_invite else None, used_invite.code if used_invite else None), guild_id=guild.id)
+        card.set_thumbnail(url=member.display_avatar.url)
+        card.add_field(name="Miembros", value=str(guild.member_count or 0), inline=True)
+        card.add_field(name="Cuenta creada", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
+        if used_invite and used_invite.inviter:
+            card.add_field(name="Invitado por", value=used_invite.inviter.mention, inline=True)
+        card.set_footer(text=f"ID: {member.id} · Galaxy Pro")
+        await welcome_channel.send(embed=card)
     role_id = get_setting(guild.id, "autorole_id")
     role = guild.get_role(int(role_id)) if role_id else None
     if role and role < guild.me.top_role:
@@ -844,8 +869,17 @@ async def on_member_remove(member: discord.Member) -> None:
     goodbye_id = get_setting(member.guild.id, "goodbye_channel_id")
     channel = member.guild.get_channel(int(goodbye_id)) if goodbye_id else None
     if isinstance(channel, discord.TextChannel):
-        message = get_setting(member.guild.id, "goodbye_text", "{username} ha salido de {server}.")
-        await channel.send(embed=embed("Hasta pronto", render_text(message, member), guild_id=member.guild.id))
+        message = get_setting(
+            member.guild.id, "goodbye_text",
+            "{username} ha salido de **{server}**. Ahora somos {member_count} miembros.",
+        )
+        card = embed("Un miembro se ha marchado", render_text(message, member), guild_id=member.guild.id)
+        card.set_thumbnail(url=member.display_avatar.url)
+        card.add_field(name="Cuenta creada", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
+        if member.joined_at:
+            card.add_field(name="Se unió", value=f"<t:{int(member.joined_at.timestamp())}:R>", inline=True)
+        card.set_footer(text=f"ID: {member.id} · Galaxy Pro")
+        await channel.send(embed=card)
     await send_log(member.guild, "Miembro salió", f"**Usuario:** {member} ({member.id})")
 
 
@@ -1830,6 +1864,73 @@ async def ticket_transfer(interaction: discord.Interaction, miembro: discord.Mem
     database().execute("UPDATE tickets SET claimed_by=? WHERE channel_id=?", (miembro.id, interaction.channel_id))
     database().commit()
     await interaction.response.send_message(f"Ticket transferido a {miembro.mention}.")
+    await send_log(interaction.guild, "Ticket transferido", f"**Canal:** {interaction.channel.mention}\n**Nuevo responsable:** {miembro.mention}\n**Por:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="ticket-prioridad", description="Cambia la prioridad del ticket actual.")
+@app_commands.choices(prioridad=[
+    app_commands.Choice(name="Baja", value="baja"),
+    app_commands.Choice(name="Normal", value="normal"),
+    app_commands.Choice(name="Alta", value="alta"),
+    app_commands.Choice(name="Urgente", value="urgente"),
+])
+async def ticket_prioridad(interaction: discord.Interaction, prioridad: app_commands.Choice[str], motivo: str = None) -> None:
+    if not await staff_only(interaction):
+        return
+    row = ticket_info(interaction.channel_id)
+    if not row:
+        return await interaction.response.send_message("Este canal no es un ticket abierto.", ephemeral=True)
+    channel = interaction.channel
+    database().execute("UPDATE tickets SET priority=? WHERE channel_id=?", (prioridad.value, channel.id))
+    database().commit()
+    labels = {"baja": "Baja", "normal": "Normal", "alta": "Alta", "urgente": "Urgente"}
+    prefixes = ("baja-", "normal-", "alta-", "urgente-")
+    clean_name = channel.name
+    for prefix in prefixes:
+        if clean_name.startswith(prefix):
+            clean_name = clean_name[len(prefix):]
+            break
+    if prioridad.value in ("alta", "urgente"):
+        clean_name = f"{prioridad.value}-{clean_name}"[:95]
+    try:
+        await channel.edit(name=clean_name, reason=f"Prioridad cambiada por {interaction.user}")
+        await channel.edit(topic=f"Galaxy Pro ticket | owner={row['user_id']} | type={row['category']} | priority={prioridad.value}")
+    except discord.Forbidden:
+        return await interaction.response.send_message("Guardé la prioridad, pero necesito Gestionar canales para actualizar el nombre.", ephemeral=True)
+    note = f"\n**Motivo:** {discord.utils.escape_markdown(motivo[:500])}" if motivo else ""
+    await interaction.response.send_message(f"Prioridad actualizada a **{labels[prioridad.value]}**.{note}")
+    role = staff_role(interaction.guild)
+    if prioridad.value == "urgente" and role:
+        await channel.send(f"{role.mention} Se ha marcado este ticket como **URGENTE**.", allowed_mentions=discord.AllowedMentions(roles=True))
+    await send_log(interaction.guild, "Prioridad de ticket modificada", f"**Canal:** {channel.mention}\n**Prioridad:** {labels[prioridad.value]}\n**Por:** {interaction.user.mention}{note}")
+
+
+@bot.tree.command(name="ticket-mover", description="Mueve el ticket a otra categoría del servidor.")
+async def ticket_mover(interaction: discord.Interaction, categoria: discord.CategoryChannel) -> None:
+    if not await staff_only(interaction):
+        return
+    row = ticket_info(interaction.channel_id)
+    if not row:
+        return await interaction.response.send_message("Este canal no es un ticket abierto.", ephemeral=True)
+    try:
+        await interaction.channel.edit(category=categoria, reason=f"Ticket movido por {interaction.user}")
+    except discord.Forbidden:
+        return await interaction.response.send_message("No puedo mover el ticket. Revisa Gestionar canales.", ephemeral=True)
+    await interaction.response.send_message(f"Ticket movido a la categoría **{categoria.name}**.")
+    await send_log(interaction.guild, "Ticket movido", f"**Canal:** {interaction.channel.mention}\n**Nueva categoría:** {categoria.name}\n**Por:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="ticket-renombrar", description="Cambia el nombre del ticket actual.")
+async def ticket_renombrar(interaction: discord.Interaction, nombre: app_commands.Range[str, 2, 80]) -> None:
+    if not await staff_only(interaction):
+        return
+    if not ticket_info(interaction.channel_id):
+        return await interaction.response.send_message("Este canal no es un ticket abierto.", ephemeral=True)
+    safe_name = re.sub(r"[^a-z0-9-]", "-", nombre.lower()).strip("-")[:80]
+    if not safe_name:
+        return await interaction.response.send_message("El nombre no contiene caracteres válidos.", ephemeral=True)
+    await interaction.channel.edit(name=safe_name, reason=f"Ticket renombrado por {interaction.user}")
+    await interaction.response.send_message(f"Ticket renombrado a **{safe_name}**.")
 
 
 # ---------------------------------------------------------------------------
@@ -2541,7 +2642,7 @@ async def ayuda(interaction: discord.Interaction) -> None:
     card = embed(
         "Galaxy Pro | Centro de ayuda",
         "**Configuración:** /personalizar, /setup tickets, /setup bienvenidas, /setup despedidas, /setup boost, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /config-lista\n"
-        "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /p-pedir\n"
+        "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /ticket-prioridad, /ticket-mover, /ticket-renombrar, /p-pedir\n"
         "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /limpiar, /lock, /unlock, /automod-palabras\n"
         "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles\n"
         "**Economía:** /balance, /daily, /work, /pay, /deposit, /withdraw, /topcoins, /shop, /buy, /inventory\n"
