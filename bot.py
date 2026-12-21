@@ -2540,7 +2540,7 @@ async def serverinfo(interaction: discord.Interaction) -> None:
 async def ayuda(interaction: discord.Interaction) -> None:
     card = embed(
         "Galaxy Pro | Centro de ayuda",
-        "**Configuración:** /setup tickets, /setup bienvenidas, /setup despedidas, /setup boost, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /configurar, /config-lista\n"
+        "**Configuración:** /personalizar, /setup tickets, /setup bienvenidas, /setup despedidas, /setup boost, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /config-lista\n"
         "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /p-pedir\n"
         "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /limpiar, /lock, /unlock, /automod-palabras\n"
         "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles\n"
@@ -2548,7 +2548,7 @@ async def ayuda(interaction: discord.Interaction) -> None:
         "**Minijuegos:** /coinflip, /slots, /dice, /rps\n"
         "**Administración:** /anuncio, /autorol\n"
         "**Información:** /userinfo, /serverinfo, /ayuda\n\n"
-        "Comandos de prefijo: !help y !status. Toda la configuración se realiza desde Discord; no necesitas una página web.",
+        "Usa /personalizar para abrir el panel interactivo de configuración. También puedes usar los comandos /setup para ajustes rápidos.",
         guild_id=interaction.guild.id,
     )
     await interaction.response.send_message(embed=card, ephemeral=True)
