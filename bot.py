@@ -768,6 +768,29 @@ DASHBOARD_SETTING_KEYS = {
     "economy_enabled", "games_enabled", "ticket_panel_footer", "ticket_nick_label",
 }
 
+PREMIUM_FEATURES = {
+    "automod_plus": "AutoMod avanzado",
+    "tickets_plus": "Tickets Pro",
+    "community_plus": "Comunidad Plus",
+    "appearance_plus": "Branding avanzado",
+}
+PREMIUM_SETTING_FEATURES = {
+    "automod_words": "automod_plus",
+    "automod_words_enabled": "automod_plus",
+    "automod_invites": "automod_plus",
+    "automod_links": "automod_plus",
+    "ticket_custom_categories": "tickets_plus",
+    "ticket_max_open": "tickets_plus",
+    "ticket_nick_label": "tickets_plus",
+    "levels_enabled": "community_plus",
+    "invites_enabled": "community_plus",
+    "economy_enabled": "community_plus",
+    "games_enabled": "community_plus",
+    "ticket_panel_title": "appearance_plus",
+    "ticket_panel_description": "appearance_plus",
+    "ticket_panel_footer": "appearance_plus",
+}
+
 DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "").strip()
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
 DISCORD_REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI", "").strip()
@@ -800,6 +823,34 @@ def ensure_dashboard_tables() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expiry
             ON dashboard_sessions(session_expires_at);
+        CREATE TABLE IF NOT EXISTS dashboard_codes(
+            code_hash TEXT PRIMARY KEY,
+            code_preview TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            features TEXT NOT NULL,
+            max_uses INTEGER NOT NULL DEFAULT 1,
+            uses INTEGER NOT NULL DEFAULT 0,
+            expires_at INTEGER,
+            created_at INTEGER NOT NULL,
+            created_by TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dashboard_entitlements(
+            guild_id INTEGER NOT NULL,
+            feature TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            redeemed_by TEXT NOT NULL,
+            redeemed_at INTEGER NOT NULL,
+            PRIMARY KEY(guild_id,feature)
+        );
+        CREATE TABLE IF NOT EXISTS dashboard_code_redemptions(
+            code_hash TEXT NOT NULL,
+            guild_id INTEGER NOT NULL,
+            redeemed_by TEXT NOT NULL,
+            redeemed_at INTEGER NOT NULL,
+            PRIMARY KEY(code_hash,guild_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_dashboard_entitlements_guild
+            ON dashboard_entitlements(guild_id);
         """
     )
 
@@ -1110,7 +1161,15 @@ def read_dashboard_settings(guild_id: int) -> dict:
     return values
 
 
-def validate_dashboard_settings(values):
+def guild_has_premium_feature(guild_id: int, feature: str) -> bool:
+    row = database().execute(
+        "SELECT 1 FROM dashboard_entitlements WHERE guild_id=? AND feature=?",
+        (guild_id, feature),
+    ).fetchone()
+    return row is not None
+
+
+def validate_dashboard_settings(values, guild_id: int | None = None):
     if not isinstance(values, dict) or len(values) > 40:
         return web.json_response({"error": "settings_object_required"}, status=400)
     unknown = [
@@ -1120,6 +1179,17 @@ def validate_dashboard_settings(values):
     ]
     if unknown:
         return web.json_response({"error": "unsupported_settings", "keys": unknown}, status=400)
+    if guild_id is not None:
+        for key in values:
+            feature = PREMIUM_SETTING_FEATURES.get(key)
+            if feature is None and key.startswith("ticket_type_"):
+                feature = "tickets_plus"
+            if feature and not guild_has_premium_feature(guild_id, feature):
+                return web.json_response({
+                    "error": "premium_required",
+                    "feature": feature,
+                    "message": f"Esta opción requiere {PREMIUM_FEATURES[feature]}. Canjea un código en la sección Codes."
+                }, status=403)
     for key, value in values.items():
         if isinstance(value, str) and len(value) > 3500:
             return web.json_response({"error": f"value_too_long:{key}"}, status=400)
@@ -1146,12 +1216,189 @@ async def api_dashboard_update_guild_settings(request: web.Request) -> web.Respo
     except Exception:
         return web.json_response({"error": "invalid_json"}, status=400)
     values = payload.get("settings") if isinstance(payload, dict) and "settings" in payload else payload
-    validation_error = validate_dashboard_settings(values)
+    validation_error = validate_dashboard_settings(values, guild_id)
     if validation_error:
         return validation_error
     for key, value in values.items():
         set_setting(guild_id, key, value)
     return web.json_response({"ok": True, "updated": list(values.keys())})
+
+
+async def dashboard_bot_owner(request: web.Request):
+    session_row, _ = dashboard_session(request)
+    if not session_row:
+        return None, web.json_response({"error": "unauthorized"}, status=401)
+    try:
+        allowed = await bot.is_owner(discord.Object(id=int(session_row["user_id"])))
+    except (discord.HTTPException, TypeError, ValueError):
+        log.exception("No se pudo verificar el propietario de Galaxy Pro")
+        allowed = False
+    if not allowed:
+        return None, web.json_response({
+            "error": "owner_only",
+            "message": "Solo el propietario de Galaxy Pro puede administrar códigos."
+        }, status=403)
+    return session_row, None
+
+
+async def api_dashboard_codes(request: web.Request) -> web.Response:
+    _, error = await dashboard_bot_owner(request)
+    if error:
+        return error
+    rows = database().execute(
+        """SELECT code_preview,label,features,max_uses,uses,expires_at,created_at
+           FROM dashboard_codes ORDER BY created_at DESC LIMIT 100"""
+    ).fetchall()
+    codes = []
+    for row in rows:
+        try:
+            features = json.loads(row["features"])
+        except (TypeError, json.JSONDecodeError):
+            features = []
+        codes.append({
+            "code_preview": row["code_preview"],
+            "label": row["label"],
+            "features": features,
+            "max_uses": int(row["max_uses"]),
+            "uses": int(row["uses"]),
+            "expires_at": row["expires_at"],
+            "created_at": int(row["created_at"]),
+        })
+    return web.json_response({"codes": codes, "features": PREMIUM_FEATURES})
+
+
+async def api_dashboard_create_code(request: web.Request) -> web.Response:
+    session_row, error = await dashboard_bot_owner(request)
+    if error:
+        return error
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "invalid_payload"}, status=400)
+    features = payload.get("features")
+    if not isinstance(features, list):
+        return web.json_response({"error": "features_required"}, status=400)
+    features = sorted(set(str(item) for item in features))
+    if not features or any(item not in PREMIUM_FEATURES for item in features):
+        return web.json_response({"error": "invalid_features"}, status=400)
+    try:
+        max_uses = int(payload.get("max_uses", 1))
+        days_valid = int(payload.get("days_valid", 0))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "invalid_limits"}, status=400)
+    if not 1 <= max_uses <= 1000 or not 0 <= days_valid <= 3650:
+        return web.json_response({"error": "invalid_limits"}, status=400)
+    label = str(payload.get("label", "")).strip()[:80]
+    code = f"GALAXY-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}"
+    code_hash = dashboard_token_hash(code)
+    now = int(time.time())
+    expires_at = now + days_valid * 86400 if days_valid else None
+    database().execute(
+        """INSERT INTO dashboard_codes(
+             code_hash,code_preview,label,features,max_uses,uses,expires_at,created_at,created_by
+           ) VALUES(?,?,?,?,?,0,?,?,?)""",
+        (
+            code_hash, code[-4:], label, json.dumps(features),
+            max_uses, expires_at, now, str(session_row["user_id"]),
+        ),
+    )
+    database().commit()
+    return web.json_response({
+        "ok": True,
+        "code": code,
+        "code_preview": code[-4:],
+        "label": label,
+        "features": features,
+        "max_uses": max_uses,
+        "expires_at": expires_at,
+    })
+
+
+async def api_dashboard_guild_entitlements(request: web.Request) -> web.Response:
+    guild_id, error = await dashboard_authorize_guild(request)
+    if error:
+        return error
+    rows = database().execute(
+        "SELECT feature FROM dashboard_entitlements WHERE guild_id=? ORDER BY feature",
+        (guild_id,),
+    ).fetchall()
+    return web.json_response({
+        "guild_id": str(guild_id),
+        "features": [str(row["feature"]) for row in rows],
+        "feature_labels": PREMIUM_FEATURES,
+    })
+
+
+async def api_dashboard_redeem_code(request: web.Request) -> web.Response:
+    guild_id, error = await dashboard_authorize_guild(request)
+    if error:
+        return error
+    session_row, _ = dashboard_session(request)
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    code = str(payload.get("code", "") if isinstance(payload, dict) else "").strip().upper()
+    if not re.fullmatch(r"GALAXY-[A-F0-9]{8}-[A-F0-9]{8}", code):
+        return web.json_response({"error": "invalid_code", "message": "El formato del código no es válido."}, status=400)
+    code_hash = dashboard_token_hash(code)
+    now = int(time.time())
+    connection = database()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM dashboard_codes WHERE code_hash=?", (code_hash,)
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return web.json_response({"error": "invalid_code", "message": "El código no existe."}, status=404)
+        if row["expires_at"] is not None and int(row["expires_at"]) <= now:
+            connection.rollback()
+            return web.json_response({"error": "expired_code", "message": "Este código ya ha caducado."}, status=410)
+        if int(row["uses"]) >= int(row["max_uses"]):
+            connection.rollback()
+            return web.json_response({"error": "code_exhausted", "message": "Este código ya alcanzó su límite de canjes."}, status=409)
+        previous = connection.execute(
+            "SELECT 1 FROM dashboard_code_redemptions WHERE code_hash=? AND guild_id=?",
+            (code_hash, guild_id),
+        ).fetchone()
+        if previous:
+            connection.rollback()
+            return web.json_response({"error": "already_redeemed", "message": "Este código ya fue canjeado en este servidor."}, status=409)
+        features = json.loads(row["features"])
+        granted = []
+        for feature in features:
+            cursor = connection.execute(
+                """INSERT OR IGNORE INTO dashboard_entitlements(
+                     guild_id,feature,code_hash,redeemed_by,redeemed_at
+                   ) VALUES(?,?,?,?,?)""",
+                (guild_id, feature, code_hash, str(session_row["user_id"]), now),
+            )
+            if cursor.rowcount:
+                granted.append(feature)
+        connection.execute(
+            "INSERT INTO dashboard_code_redemptions(code_hash,guild_id,redeemed_by,redeemed_at) VALUES(?,?,?,?)",
+            (code_hash, guild_id, str(session_row["user_id"]), now),
+        )
+        connection.execute(
+            "UPDATE dashboard_codes SET uses=uses+1 WHERE code_hash=?", (code_hash,)
+        )
+        connection.commit()
+    except (sqlite3.Error, ValueError, TypeError):
+        connection.rollback()
+        log.exception("No se pudo canjear un código Premium")
+        return web.json_response({"error": "redemption_failed", "message": "No se pudo canjear el código. Inténtalo de nuevo."}, status=500)
+    current = database().execute(
+        "SELECT feature FROM dashboard_entitlements WHERE guild_id=? ORDER BY feature",
+        (guild_id,),
+    ).fetchall()
+    return web.json_response({
+        "ok": True,
+        "unlocked": granted,
+        "features": [str(item["feature"]) for item in current],
+    })
 
 
 async def api_health(request: web.Request) -> web.Response:
@@ -1197,7 +1444,7 @@ async def api_update_guild_settings(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "invalid_json"}, status=400)
     values = payload.get("settings") if isinstance(payload, dict) else None
-    validation_error = validate_dashboard_settings(values)
+    validation_error = validate_dashboard_settings(values, guild_id)
     if validation_error:
         return validation_error
     for key, value in values.items():
@@ -1221,6 +1468,10 @@ async def start_dashboard_api(bot_instance: commands.Bot) -> None:
     app.router.add_get("/api/dashboard/guilds", api_dashboard_guilds)
     app.router.add_get("/api/dashboard/guilds/{guild_id}/settings", api_dashboard_guild_settings)
     app.router.add_patch("/api/dashboard/guilds/{guild_id}/settings", api_dashboard_update_guild_settings)
+    app.router.add_get("/api/dashboard/guilds/{guild_id}/entitlements", api_dashboard_guild_entitlements)
+    app.router.add_post("/api/dashboard/guilds/{guild_id}/codes/redeem", api_dashboard_redeem_code)
+    app.router.add_get("/api/dashboard/codes", api_dashboard_codes)
+    app.router.add_post("/api/dashboard/codes", api_dashboard_create_code)
     # Endpoints privados heredados para integraciones servidor-a-servidor.
     app.router.add_get("/api/v1/guilds", api_guilds)
     app.router.add_get("/api/v1/guilds/{guild_id}/settings", api_guild_settings)
