@@ -1166,6 +1166,7 @@ CONFIG_OPTIONS = {
     "prefijo_ticket": ("ticket_channel_prefix", "text"),
     "pie_panel_tickets": ("ticket_panel_footer", "text"),
     "categoria_tickets": ("ticket_category_id", "category"),
+    "canal_panel_tickets": ("ticket_panel_channel_id", "text_channel"),
     "canal_transcripciones": ("transcript_channel_id", "text_channel"),
     "canal_valoraciones": ("ratings_channel_id", "text_channel"),
     "canal_bienvenidas": ("welcome_channel_id", "text_channel"),
@@ -1290,6 +1291,7 @@ async def config_lista(interaction: discord.Interaction) -> None:
     for label, key in [
         ("Rol Staff", "staff_role_id"),
         ("Categoría de tickets", "ticket_category_id"),
+        ("Panel de tickets", "ticket_panel_channel_id"),
         ("Transcripciones", "transcript_channel_id"),
         ("Valoraciones", "ratings_channel_id"),
         ("Bienvenidas", "welcome_channel_id"),
