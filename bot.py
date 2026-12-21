@@ -6,10 +6,13 @@ import json
 import hmac
 import logging
 import os
+import hashlib
 import random
 import re
+import secrets
 import sqlite3
 import time
+from urllib.parse import urlencode
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -749,9 +752,7 @@ class SuggestionView(discord.ui.View):
 
 
 # ---------------------------------------------------------------------------
-# DASHBOARD API
-# La autenticación OAuth2 y los permisos del usuario se validan en el backend
-# del dashboard antes de reenviar operaciones a esta API.
+# DASHBOARD API + AUTENTICACIÓN DISCORD PARA GITHUB PAGES
 # ---------------------------------------------------------------------------
 
 DASHBOARD_SETTING_KEYS = {
@@ -766,58 +767,349 @@ DASHBOARD_SETTING_KEYS = {
     "economy_enabled", "games_enabled", "ticket_panel_footer", "ticket_nick_label",
 }
 
+DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "").strip()
+DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+DISCORD_REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI", "").strip()
+DASHBOARD_FRONTEND_URL = os.getenv(
+    "DASHBOARD_FRONTEND_URL",
+    "https://laky912.github.io/Galaxy-Pro-Web/dashboard.html",
+).strip()
+DASHBOARD_FRONTEND_ORIGIN = os.getenv(
+    "DASHBOARD_FRONTEND_ORIGIN", "https://laky912.github.io"
+).strip().rstrip("/")
+DASHBOARD_SESSION_TTL = 7 * 24 * 60 * 60
+DISCORD_API_BASE = "https://discord.com/api/v10"
+
+
+def ensure_dashboard_tables() -> None:
+    database().executescript(
+        """
+        CREATE TABLE IF NOT EXISTS dashboard_oauth_states(
+            state TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dashboard_sessions(
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            username TEXT NOT NULL,
+            avatar TEXT,
+            access_token TEXT NOT NULL,
+            refresh_token TEXT,
+            access_expires_at INTEGER NOT NULL,
+            session_expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expiry
+            ON dashboard_sessions(session_expires_at);
+        """
+    )
+
+
 def api_authorized(request: web.Request) -> bool:
     expected = DASHBOARD_API_TOKEN
     supplied = request.headers.get("Authorization", "")
     return bool(expected) and hmac.compare_digest(supplied, f"Bearer {expected}")
 
-async def api_health(request: web.Request) -> web.Response:
-    return web.json_response({"name": "Galaxy Pro", "status": "online", "guilds": len(bot.guilds)})
 
-async def api_guilds(request: web.Request) -> web.Response:
-    if not api_authorized(request):
+@web.middleware
+async def dashboard_cors(request: web.Request, handler):
+    if request.method == "OPTIONS":
+        response = web.Response(status=204)
+    else:
+        try:
+            response = await handler(request)
+        except web.HTTPException as exc:
+            response = exc
+    origin = request.headers.get("Origin", "")
+    if origin and origin == DASHBOARD_FRONTEND_ORIGIN:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET,POST,PATCH,OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Authorization,Content-Type"
+        response.headers["Access-Control-Max-Age"] = "600"
+        response.headers["Vary"] = "Origin"
+    return response
+
+
+def dashboard_frontend_redirect(*, token: str | None = None, error: str | None = None) -> web.HTTPFound:
+    fragment = urlencode({"auth_token": token}) if token else urlencode({"auth_error": error or "oauth"})
+    return web.HTTPFound(f"{DASHBOARD_FRONTEND_URL}#{fragment}")
+
+
+def dashboard_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def api_auth_login(request: web.Request) -> web.StreamResponse:
+    if not (DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET and DISCORD_REDIRECT_URI):
+        return web.json_response(
+            {"error": "oauth_not_configured", "message": "Faltan DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET o DISCORD_REDIRECT_URI en el hosting del bot."},
+            status=503,
+        )
+    state = secrets.token_urlsafe(32)
+    now = int(time.time())
+    database().execute("DELETE FROM dashboard_oauth_states WHERE expires_at < ?", (now,))
+    database().execute(
+        "INSERT INTO dashboard_oauth_states(state,expires_at) VALUES(?,?)",
+        (state, now + 600),
+    )
+    database().commit()
+    params = {
+        "client_id": DISCORD_CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": DISCORD_REDIRECT_URI,
+        "scope": "identify guilds",
+        "state": state,
+    }
+    return web.HTTPFound(f"https://discord.com/oauth2/authorize?{urlencode(params)}")
+
+
+async def api_auth_callback(request: web.Request) -> web.StreamResponse:
+    code = request.query.get("code", "")
+    state = request.query.get("state", "")
+    if request.query.get("error"):
+        return dashboard_frontend_redirect(error="oauth_denied")
+    if not code or not state:
+        return dashboard_frontend_redirect(error="oauth_state")
+
+    row = database().execute(
+        "SELECT state,expires_at FROM dashboard_oauth_states WHERE state=?",
+        (state,),
+    ).fetchone()
+    database().execute("DELETE FROM dashboard_oauth_states WHERE state=?", (state,))
+    database().commit()
+    if not row or int(row["expires_at"]) < int(time.time()):
+        return dashboard_frontend_redirect(error="oauth_state")
+
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.post(
+                f"{DISCORD_API_BASE}/oauth2/token",
+                data={
+                    "client_id": DISCORD_CLIENT_ID,
+                    "client_secret": DISCORD_CLIENT_SECRET,
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": DISCORD_REDIRECT_URI,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            ) as response:
+                token_data = await response.json(content_type=None)
+                if response.status != 200:
+                    log.warning("Discord OAuth token exchange rejected with HTTP %s", response.status)
+                    return dashboard_frontend_redirect(error="oauth_token")
+
+            access_token = str(token_data.get("access_token", ""))
+            if not access_token:
+                return dashboard_frontend_redirect(error="oauth_token")
+
+            async with http.get(
+                f"{DISCORD_API_BASE}/users/@me",
+                headers={"Authorization": f"Bearer {access_token}"},
+            ) as response:
+                user = await response.json(content_type=None)
+                if response.status != 200 or not user.get("id"):
+                    log.warning("Discord OAuth user lookup failed with HTTP %s", response.status)
+                    return dashboard_frontend_redirect(error="oauth_user")
+
+        session_token = secrets.token_urlsafe(48)
+        now = int(time.time())
+        expires_in = max(60, int(token_data.get("expires_in", 604800)))
+        database().execute(
+            """
+            INSERT INTO dashboard_sessions(
+                token_hash,user_id,username,avatar,access_token,refresh_token,
+                access_expires_at,session_expires_at
+            ) VALUES(?,?,?,?,?,?,?,?)
+            """,
+            (
+                dashboard_token_hash(session_token),
+                str(user["id"]),
+                str(user.get("username", "Discord")),
+                user.get("avatar"),
+                access_token,
+                token_data.get("refresh_token"),
+                now + expires_in,
+                now + DASHBOARD_SESSION_TTL,
+            ),
+        )
+        database().commit()
+        return dashboard_frontend_redirect(token=session_token)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError):
+        log.exception("Error durante Discord OAuth")
+        return dashboard_frontend_redirect(error="oauth_network")
+
+
+def dashboard_session(request: web.Request):
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer "):
+        return None, None
+    token = authorization[7:].strip()
+    if len(token) < 40:
+        return None, None
+    token_hash = dashboard_token_hash(token)
+    row = database().execute(
+        "SELECT * FROM dashboard_sessions WHERE token_hash=?",
+        (token_hash,),
+    ).fetchone()
+    if not row:
+        return None, None
+    if int(row["session_expires_at"]) <= int(time.time()):
+        database().execute("DELETE FROM dashboard_sessions WHERE token_hash=?", (token_hash,))
+        database().commit()
+        return None, None
+    return row, token_hash
+
+
+async def dashboard_access_token(session_row, token_hash: str) -> str | None:
+    now = int(time.time())
+    current = str(session_row["access_token"])
+    if int(session_row["access_expires_at"]) > now + 60:
+        return current
+    refresh_token = session_row["refresh_token"]
+    if not refresh_token:
+        return None
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.post(
+                f"{DISCORD_API_BASE}/oauth2/token",
+                data={
+                    "client_id": DISCORD_CLIENT_ID,
+                    "client_secret": DISCORD_CLIENT_SECRET,
+                    "grant_type": "refresh_token",
+                    "refresh_token": str(refresh_token),
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            ) as response:
+                data = await response.json(content_type=None)
+                if response.status != 200 or not data.get("access_token"):
+                    log.warning("Discord OAuth refresh rejected with HTTP %s", response.status)
+                    return None
+        new_access = str(data["access_token"])
+        new_refresh = str(data.get("refresh_token") or refresh_token)
+        expires_at = now + max(60, int(data.get("expires_in", 604800)))
+        database().execute(
+            """UPDATE dashboard_sessions SET access_token=?,refresh_token=?,access_expires_at=?
+               WHERE token_hash=?""",
+            (new_access, new_refresh, expires_at, token_hash),
+        )
+        database().commit()
+        return new_access
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        log.exception("No se pudo renovar la sesión OAuth de Discord")
+        return None
+
+
+async def dashboard_user_guilds(request: web.Request):
+    session_row, token_hash = dashboard_session(request)
+    if not session_row:
+        return None, None, web.json_response({"error": "unauthorized"}, status=401)
+    access_token = await dashboard_access_token(session_row, token_hash)
+    if not access_token:
+        return None, None, web.json_response(
+            {"error": "session_expired", "message": "Vuelve a iniciar sesión con Discord."},
+            status=401,
+        )
+    try:
+        async with aiohttp.ClientSession() as http:
+            async with http.get(
+                f"{DISCORD_API_BASE}/users/@me/guilds",
+                headers={"Authorization": f"Bearer {access_token}"},
+            ) as response:
+                guilds = await response.json(content_type=None)
+                if response.status != 200 or not isinstance(guilds, list):
+                    return None, None, web.json_response(
+                        {"error": "discord_guild_lookup_failed"},
+                        status=502,
+                    )
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        log.exception("No se pudieron consultar los servidores del usuario")
+        return None, None, web.json_response({"error": "discord_unavailable"}, status=503)
+    return session_row, guilds, None
+
+
+def discord_can_manage_guild(guild: dict) -> bool:
+    try:
+        permissions = int(guild.get("permissions", "0"))
+    except (TypeError, ValueError):
+        permissions = 0
+    return bool(guild.get("owner")) or bool(permissions & (1 << 3)) or bool(permissions & (1 << 5))
+
+
+async def api_auth_me(request: web.Request) -> web.Response:
+    session_row, token_hash = dashboard_session(request)
+    if not session_row:
         return web.json_response({"error": "unauthorized"}, status=401)
     return web.json_response({
-        "guilds": [
-            {"id": str(guild.id), "name": guild.name,
-             "icon": guild.icon.url if guild.icon else None,
-             "member_count": guild.member_count}
-            for guild in bot.guilds
-        ]
+        "user": {
+            "id": str(session_row["user_id"]),
+            "username": str(session_row["username"]),
+            "avatar": session_row["avatar"],
+        }
     })
 
-async def api_guild_settings(request: web.Request) -> web.Response:
-    if not api_authorized(request):
-        return web.json_response({"error": "unauthorized"}, status=401)
-    try:
-        guild_id = int(request.match_info["guild_id"])
-    except (TypeError, ValueError):
-        return web.json_response({"error": "invalid_guild_id"}, status=400)
-    if bot.get_guild(guild_id) is None:
-        return web.json_response({"error": "bot_not_in_guild"}, status=404)
-    rows = database().execute("SELECT key,value FROM settings WHERE guild_id=?", (guild_id,)).fetchall()
+
+async def api_auth_logout(request: web.Request) -> web.Response:
+    session_row, token_hash = dashboard_session(request)
+    if token_hash:
+        database().execute("DELETE FROM dashboard_sessions WHERE token_hash=?", (token_hash,))
+        database().commit()
+    return web.json_response({"ok": True})
+
+
+async def api_dashboard_guilds(request: web.Request) -> web.Response:
+    session_row, guilds, error = await dashboard_user_guilds(request)
+    if error:
+        return error
+    bot_ids = {str(guild.id) for guild in bot.guilds}
+    manageable = [
+        {
+            "id": str(guild.get("id", "")),
+            "name": str(guild.get("name", "Servidor")),
+            "icon": guild.get("icon"),
+            "owner": bool(guild.get("owner")),
+            "botInstalled": str(guild.get("id", "")) in bot_ids,
+        }
+        for guild in guilds
+        if guild.get("id") and discord_can_manage_guild(guild)
+    ]
+    manageable.sort(key=lambda item: (not item["botInstalled"], item["name"].lower()))
+    return web.json_response({"guilds": manageable, "bot_client_id": DISCORD_CLIENT_ID})
+
+
+async def dashboard_authorize_guild(request: web.Request):
+    guild_id = request.match_info.get("guild_id", "")
+    if not guild_id.isdigit():
+        return None, web.json_response({"error": "invalid_guild_id"}, status=400)
+    _, guilds, error = await dashboard_user_guilds(request)
+    if error:
+        return None, error
+    selected = next((g for g in guilds if str(g.get("id")) == guild_id), None)
+    if not selected or not discord_can_manage_guild(selected):
+        return None, web.json_response(
+            {"error": "forbidden", "message": "No tienes permiso para administrar este servidor."},
+            status=403,
+        )
+    if bot.get_guild(int(guild_id)) is None:
+        return None, web.json_response(
+            {"error": "bot_not_in_guild", "message": "Galaxy Pro todavía no está añadido a este servidor."},
+            status=404,
+        )
+    return int(guild_id), None
+
+
+def read_dashboard_settings(guild_id: int) -> dict:
+    rows = database().execute(
+        "SELECT key,value FROM settings WHERE guild_id=?",
+        (guild_id,),
+    ).fetchall()
     values = {}
     for row in rows:
         try:
             values[row["key"]] = json.loads(row["value"])
         except (TypeError, json.JSONDecodeError):
             continue
-    return web.json_response({"guild_id": str(guild_id), "settings": values})
+    return values
 
-async def api_update_guild_settings(request: web.Request) -> web.Response:
-    if not api_authorized(request):
-        return web.json_response({"error": "unauthorized"}, status=401)
-    try:
-        guild_id = int(request.match_info["guild_id"])
-    except (TypeError, ValueError):
-        return web.json_response({"error": "invalid_guild_id"}, status=400)
-    if bot.get_guild(guild_id) is None:
-        return web.json_response({"error": "bot_not_in_guild"}, status=404)
-    try:
-        payload = await request.json()
-    except Exception:
-        return web.json_response({"error": "invalid_json"}, status=400)
-    values = payload.get("settings") if isinstance(payload, dict) else None
+
+def validate_dashboard_settings(values):
     if not isinstance(values, dict) or len(values) > 40:
         return web.json_response({"error": "settings_object_required"}, status=400)
     unknown = [
@@ -834,13 +1126,101 @@ async def api_update_guild_settings(request: web.Request) -> web.Response:
             json.dumps(value, ensure_ascii=False)
         except (TypeError, ValueError):
             return web.json_response({"error": f"invalid_value:{key}"}, status=400)
+    return None
+
+
+async def api_dashboard_guild_settings(request: web.Request) -> web.Response:
+    guild_id, error = await dashboard_authorize_guild(request)
+    if error:
+        return error
+    return web.json_response({"guild_id": str(guild_id), "settings": read_dashboard_settings(guild_id)})
+
+
+async def api_dashboard_update_guild_settings(request: web.Request) -> web.Response:
+    guild_id, error = await dashboard_authorize_guild(request)
+    if error:
+        return error
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    values = payload.get("settings") if isinstance(payload, dict) and "settings" in payload else payload
+    validation_error = validate_dashboard_settings(values)
+    if validation_error:
+        return validation_error
     for key, value in values.items():
         set_setting(guild_id, key, value)
     return web.json_response({"ok": True, "updated": list(values.keys())})
 
+
+async def api_health(request: web.Request) -> web.Response:
+    return web.json_response({"name": "Galaxy Pro", "status": "online", "guilds": len(bot.guilds)})
+
+
+async def api_guilds(request: web.Request) -> web.Response:
+    if not api_authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    return web.json_response({
+        "guilds": [
+            {"id": str(guild.id), "name": guild.name,
+             "icon": guild.icon.url if guild.icon else None,
+             "member_count": guild.member_count}
+            for guild in bot.guilds
+        ]
+    })
+
+
+async def api_guild_settings(request: web.Request) -> web.Response:
+    if not api_authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    try:
+        guild_id = int(request.match_info["guild_id"])
+    except (TypeError, ValueError):
+        return web.json_response({"error": "invalid_guild_id"}, status=400)
+    if bot.get_guild(guild_id) is None:
+        return web.json_response({"error": "bot_not_in_guild"}, status=404)
+    return web.json_response({"guild_id": str(guild_id), "settings": read_dashboard_settings(guild_id)})
+
+
+async def api_update_guild_settings(request: web.Request) -> web.Response:
+    if not api_authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    try:
+        guild_id = int(request.match_info["guild_id"])
+    except (TypeError, ValueError):
+        return web.json_response({"error": "invalid_guild_id"}, status=400)
+    if bot.get_guild(guild_id) is None:
+        return web.json_response({"error": "bot_not_in_guild"}, status=404)
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    values = payload.get("settings") if isinstance(payload, dict) else None
+    validation_error = validate_dashboard_settings(values)
+    if validation_error:
+        return validation_error
+    for key, value in values.items():
+        set_setting(guild_id, key, value)
+    return web.json_response({"ok": True, "updated": list(values.keys())})
+
+
+async def api_options(request: web.Request) -> web.Response:
+    return web.Response(status=204)
+
+
 async def start_dashboard_api(bot_instance: commands.Bot) -> None:
-    app = web.Application(client_max_size=32 * 1024)
+    ensure_dashboard_tables()
+    app = web.Application(client_max_size=32 * 1024, middlewares=[dashboard_cors])
+    app.router.add_route("OPTIONS", "/{tail:.*}", api_options)
     app.router.add_get("/health", api_health)
+    app.router.add_get("/api/auth/login", api_auth_login)
+    app.router.add_get("/api/auth/callback", api_auth_callback)
+    app.router.add_get("/api/auth/me", api_auth_me)
+    app.router.add_post("/api/auth/logout", api_auth_logout)
+    app.router.add_get("/api/dashboard/guilds", api_dashboard_guilds)
+    app.router.add_get("/api/dashboard/guilds/{guild_id}/settings", api_dashboard_guild_settings)
+    app.router.add_patch("/api/dashboard/guilds/{guild_id}/settings", api_dashboard_update_guild_settings)
+    # Endpoints privados heredados para integraciones servidor-a-servidor.
     app.router.add_get("/api/v1/guilds", api_guilds)
     app.router.add_get("/api/v1/guilds/{guild_id}/settings", api_guild_settings)
     app.router.add_patch("/api/v1/guilds/{guild_id}/settings", api_update_guild_settings)
