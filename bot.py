@@ -1457,7 +1457,7 @@ class ConfigSettingSelect(discord.ui.Select):
             discord.SelectOption(
                 label=CONFIG_LABELS.get(key, key.replace("_", " ").title())[:100],
                 value=key,
-                description=f"Actual: {config_current_value(guild, key)[:90] or 'Sin configurar'}",
+                description=f"Actual: {config_current_value(guild, key).replace(chr(10), ' ')[:90] or 'Sin configurar'}",
             )
             for key in group["keys"]
         ]
