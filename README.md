@@ -38,7 +38,7 @@ Para probar los slash commands rápidamente, establece SYNC_GUILD_ID con el ID d
 - BOT_PREFIX: prefijo opcional.
 - DATABASE_PATH: ruta de SQLite; usa almacenamiento persistente en el hosting.
 - SYNC_GUILD_ID: ID opcional del servidor de pruebas.
-- DASHBOARD_API_TOKEN: secreto largo para llamadas desde el backend del dashboard.
+- DASHBOARD_API_TOKEN: secreto aleatorio largo para llamadas desde el backend del dashboard. Puedes generarlo con `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 - PORT o DASHBOARD_API_PORT: puerto HTTP, por defecto 8080.
 
 ## API del dashboard
