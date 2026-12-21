@@ -1451,13 +1451,13 @@ class ConfigValueModal(discord.ui.Modal):
         )
 
 class ConfigSettingSelect(discord.ui.Select):
-    def __init__(self, category: str):
+    def __init__(self, category: str, guild: discord.Guild):
         group = CONFIG_GROUPS[category]
         options = [
             discord.SelectOption(
                 label=CONFIG_LABELS.get(key, key.replace("_", " ").title())[:100],
                 value=key,
-                description=f"Actual: {config_current_value(self.view.guild, key)[:90] or 'Sin configurar'}",
+                description=f"Actual: {config_current_value(guild, key)[:90] or 'Sin configurar'}",
             )
             for key in group["keys"]
         ]
@@ -1509,7 +1509,7 @@ class ConfigSettingsView(discord.ui.View):
     def __init__(self, guild: discord.Guild, category: str):
         super().__init__(timeout=300)
         self.guild = guild
-        self.add_item(ConfigSettingSelect(category))
+        self.add_item(ConfigSettingSelect(category, guild))
         self.add_item(ConfigBackButton())
 
 @bot.tree.command(name="personalizar", description="Abre el panel interactivo para configurar Galaxy Pro.")
