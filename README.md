@@ -1,62 +1,57 @@
 # Galaxy Pro Bot
 
-Bot público y multipropósito para Discord, basado en discord.py y adaptado para que cada servidor tenga su propia configuración.
+Bot multipropósito para Discord. **Toda la configuración se realiza desde comandos dentro de Discord**; no utiliza dashboard, página web, OAuth ni API HTTP.
 
 ## Sistemas
 
-- Moderación: warn, warnings, timeout, untimeout, kick, ban, unban, limpiar, lock y unlock.
-- AutoMod: filtro configurable de palabras, invitaciones y enlaces.
-- Comunidad: bienvenida, despedida, boosts, autorol, invitaciones, sugerencias, encuestas, sorteos y drops.
-- Tickets: panel por departamentos, preguntas, reclamar/liberar/cerrar, transferencia, añadir/quitar miembros, transcripciones y valoración.
-- Niveles, economía, minijuegos e información del servidor.
-- Configuración independiente por servidor.
+- **Moderación:** advertencias, historial, timeout, expulsiones, baneos, limpieza y bloqueo de canales.
+- **AutoMod:** filtros configurables de palabras, invitaciones y enlaces.
+- **Tickets:** panel por departamentos, preguntas, personalización, transcripciones, valoraciones y herramientas de Staff.
+- **Comunidad:** bienvenidas, despedidas, boosts, invitaciones, sugerencias, encuestas, sorteos y drops.
+- **Progresión:** niveles, economía y minijuegos.
+- **Administración:** ajustes independientes para cada servidor.
+
+## Comandos de configuración
+
+- `/setup tickets`
+- `/setup bienvenidas`
+- `/setup despedidas`
+- `/setup boost`
+- `/setup logs`
+- `/setup automod`
+- `/setup staff`
+- `/setup invitaciones`
+- `/setup niveles`
+- `/configurar` para modificar ajustes individuales.
+- `/config-lista` para consultar la configuración guardada.
+- `/ticket-personalizar` y `/ticket-categoria` para gestionar departamentos.
+- `/ticket-panel` para publicar el panel de tickets.
+
+Usa `/ayuda` dentro de Discord para consultar los comandos disponibles.
 
 ## Instalación y hosting
 
 Requiere Python 3.10 o superior.
 
-Build: `pip install -r requirements.txt`
+Build:
+```bash
+pip install -r requirements.txt
+```
 
-Start: `python bot.py`
-
-Mantén `DATABASE_PATH` en un disco persistente para no perder configuraciones, tickets, niveles ni economía.
+Start:
+```bash
+python bot.py
+```
 
 ## Variables necesarias
 
 - `DISCORD_TOKEN`: token privado del bot.
-- `DISCORD_CLIENT_ID`: Application ID de la aplicación de Discord.
-- `DISCORD_CLIENT_SECRET`: OAuth2 Client Secret de esa misma aplicación.
-- `DISCORD_REDIRECT_URI`: `https://galaxy-pro.apps.bot-hosting.cloud/api/auth/callback`
-- `DASHBOARD_FRONTEND_URL`: `https://laky912.github.io/Galaxy-Pro-Web/dashboard.html`
-- `DASHBOARD_FRONTEND_ORIGIN`: `https://laky912.github.io` (sin la ruta del repositorio).
-- `DASHBOARD_API_TOKEN`: secreto aleatorio largo para integraciones privadas servidor-a-servidor; nunca se expone en el frontend.
-- `PORT` o `DASHBOARD_API_PORT`: puerto HTTP, por defecto 8080.
+- `BOT_PREFIX`: prefijo opcional para comandos clásicos; por defecto `!`.
+- `SYNC_GUILD_ID`: ID opcional del servidor para sincronizar comandos de prueba.
 - `DATABASE_PATH`: ruta de SQLite persistente.
 
-## Discord Developer Portal
-
-En la aplicación del bot, abre OAuth2 y añade exactamente esta Redirect URL:
-
-`https://galaxy-pro.apps.bot-hosting.cloud/api/auth/callback`
-
-El dashboard solicita únicamente los scopes `identify` y `guilds`. No requiere iniciar sesión con permisos de bot para consultar los servidores; la invitación del bot se ofrece aparte cuando no está instalado.
-
-## Dashboard estático
-
-La web se publica en GitHub Pages desde la carpeta `site/` de la rama `github-pages`. El navegador llama a la API de este bot mediante sesiones opacas de corta duración; el `DASHBOARD_API_TOKEN` permanece privado y no se copia a la web.
-
-Rutas públicas:
-- `GET /health`
-- `GET /api/auth/login`
-- `GET /api/auth/callback`
-- `GET /api/auth/me`
-- `POST /api/auth/logout`
-- `GET /api/dashboard/guilds`
-- `GET /api/dashboard/guilds/{guild_id}/settings`
-- `PATCH /api/dashboard/guilds/{guild_id}/settings`
-
-Las rutas del dashboard validan el usuario mediante OAuth2 de Discord y comprueban que tenga Administrador o Gestionar servidor. También comprueban que Galaxy Pro esté instalado antes de permitir leer o cambiar ajustes. Las rutas heredadas `/api/v1/*` siguen protegidas por `DASHBOARD_API_TOKEN`.
+Mantén `DATABASE_PATH` en almacenamiento persistente para conservar ajustes, tickets, niveles y economía entre reinicios.
 
 ## Base de datos
 
-El bot crea automáticamente las tablas de sesiones y estados OAuth del dashboard en la misma base SQLite. Usa almacenamiento persistente en Bot-Hosting; si el host borra el disco al reiniciar, se perderán sesiones y datos guardados.
+Galaxy Pro crea y administra automáticamente sus tablas SQLite. Cada servidor mantiene su propia configuración.
