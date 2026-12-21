@@ -1191,8 +1191,6 @@ CONFIG_OPTIONS = {
     "color_paneles": ("embed_color", "color"),
     "economia_activada": ("economy_enabled", "bool"),
     "minijuegos_activados": ("games_enabled", "bool"),
-    "max_tickets_abiertos": ("ticket_max_open", "int"),
-    "mencionar_staff_tickets": ("ticket_ping_staff", "bool"),
 }
 
 
