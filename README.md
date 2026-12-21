@@ -1,6 +1,6 @@
 # Galaxy Pro Bot
 
-Bot público y multipropósito para Discord, basado en la base funcional de MineDoom y adaptado para que cada servidor tenga su propia configuración.
+Bot público y multipropósito para Discord, basado en discord.py y adaptado para que cada servidor tenga su propia configuración.
 
 ## Sistemas
 
@@ -8,61 +8,55 @@ Bot público y multipropósito para Discord, basado en la base funcional de Mine
 - AutoMod: filtro configurable de palabras, invitaciones y enlaces.
 - Comunidad: bienvenida, despedida, boosts, autorol, invitaciones, sugerencias, encuestas, sorteos y drops.
 - Tickets: panel por departamentos, preguntas, reclamar/liberar/cerrar, transferencia, añadir/quitar miembros, transcripciones y valoración.
-- Niveles: XP, niveles y ranking por servidor.
-- Economía: cartera, banco, daily, trabajo, pagos, tienda, inventario y ranking.
-- Minijuegos: cara o cruz, slots, dado y piedra-papel-tijera con monedas virtuales.
-- Información: ayuda, estado, perfil de usuario y servidor.
-- Configuración independiente para cada servidor, preparada para el dashboard.
+- Niveles, economía, minijuegos e información del servidor.
+- Configuración independiente por servidor.
 
-No incluye /say, /dm, /dmrespuesta, /mensaje ni las herramientas internas de auditoría de staff de MineDoom.
+## Instalación y hosting
 
-## Requisitos e instalación
+Requiere Python 3.10 o superior.
 
-Python 3.10 o superior. Instala dependencias:
+Build: `pip install -r requirements.txt`
 
-```bash
-python -m pip install -r requirements.txt
-```
+Start: `python bot.py`
 
-Copia .env.example a .env, configura DISCORD_TOKEN y ejecuta:
+Mantén `DATABASE_PATH` en un disco persistente para no perder configuraciones, tickets, niveles ni economía.
 
-```bash
-python bot.py
-```
+## Variables necesarias
 
-Para probar los slash commands rápidamente, establece SYNC_GUILD_ID con el ID de tu servidor. En producción déjalo vacío para la sincronización global.
+- `DISCORD_TOKEN`: token privado del bot.
+- `DISCORD_CLIENT_ID`: Application ID de la aplicación de Discord.
+- `DISCORD_CLIENT_SECRET`: OAuth2 Client Secret de esa misma aplicación.
+- `DISCORD_REDIRECT_URI`: `https://galaxy-pro.apps.bot-hosting.cloud/api/auth/callback`
+- `DASHBOARD_FRONTEND_URL`: `https://laky912.github.io/Galaxy-Pro-Web/dashboard.html`
+- `DASHBOARD_FRONTEND_ORIGIN`: `https://laky912.github.io` (sin la ruta del repositorio).
+- `DASHBOARD_API_TOKEN`: secreto aleatorio largo para integraciones privadas servidor-a-servidor; nunca se expone en el frontend.
+- `PORT` o `DASHBOARD_API_PORT`: puerto HTTP, por defecto 8080.
+- `DATABASE_PATH`: ruta de SQLite persistente.
 
-## Variables de entorno
+## Discord Developer Portal
 
-- DISCORD_TOKEN: token privado del bot.
-- BOT_PREFIX: prefijo opcional.
-- DATABASE_PATH: ruta de SQLite; usa almacenamiento persistente en el hosting.
-- SYNC_GUILD_ID: ID opcional del servidor de pruebas.
-- DASHBOARD_API_TOKEN: secreto aleatorio largo para llamadas desde el backend del dashboard. Puedes generarlo con `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-- PORT o DASHBOARD_API_PORT: puerto HTTP, por defecto 8080.
+En la aplicación del bot, abre OAuth2 y añade exactamente esta Redirect URL:
 
-## API del dashboard
+`https://galaxy-pro.apps.bot-hosting.cloud/api/auth/callback`
 
-- GET /health
-- GET /api/v1/guilds
-- GET /api/v1/guilds/{guild_id}/settings
-- PATCH /api/v1/guilds/{guild_id}/settings
+El dashboard solicita únicamente los scopes `identify` y `guilds`. No requiere iniciar sesión con permisos de bot para consultar los servidores; la invitación del bot se ofrece aparte cuando no está instalado.
 
-Los endpoints de configuración requieren Authorization: Bearer DASHBOARD_API_TOKEN. La API comparte la tabla settings con los comandos del bot y solo acepta claves permitidas.
+## Dashboard estático
 
-El secreto debe permanecer en el backend de Next.js y nunca exponerse al navegador. El dashboard debe implementar Discord OAuth2 y comprobar que el usuario tenga Manage Server o Administrator en el servidor antes de reenviar cambios. La clave de API del bot no sustituye esa comprobación.
+La web se publica en GitHub Pages desde la carpeta `site/` de la rama `github-pages`. El navegador llama a la API de este bot mediante sesiones opacas de corta duración; el `DASHBOARD_API_TOKEN` permanece privado y no se copia a la web.
 
-Esta primera versión utiliza SQLite persistente. Si el bot y la API se alojan en hosts separados, será necesario migrar a PostgreSQL/Supabase para compartir los datos.
+Rutas públicas:
+- `GET /health`
+- `GET /api/auth/login`
+- `GET /api/auth/callback`
+- `GET /api/auth/me`
+- `POST /api/auth/logout`
+- `GET /api/dashboard/guilds`
+- `GET /api/dashboard/guilds/{guild_id}/settings`
+- `PATCH /api/dashboard/guilds/{guild_id}/settings`
 
-## Hosting
+Las rutas del dashboard validan el usuario mediante OAuth2 de Discord y comprueban que tenga Administrador o Gestionar servidor. También comprueban que Galaxy Pro esté instalado antes de permitir leer o cambiar ajustes. Las rutas heredadas `/api/v1/*` siguen protegidas por `DASHBOARD_API_TOKEN`.
 
-Build: pip install -r requirements.txt
-Start: python bot.py
+## Base de datos
 
-Docker:
-```bash
-docker build -t galaxy-pro .
-docker run --env-file .env -p 8080:8080 -v galaxy-data:/app/data galaxy-pro
-```
-
-Mantén data/ en un volumen persistente para no perder la economía, tickets, niveles ni configuración.
+El bot crea automáticamente las tablas de sesiones y estados OAuth del dashboard en la misma base SQLite. Usa almacenamiento persistente en Bot-Hosting; si el host borra el disco al reiniciar, se perderán sesiones y datos guardados.
