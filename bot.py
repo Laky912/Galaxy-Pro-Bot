@@ -853,8 +853,18 @@ intents.message_content = True
 intents.invites = True
 
 class GalaxyProBot(commands.Bot):
+    async def close(self) -> None:
+        runner = getattr(self, "dashboard_api_runner", None)
+        if runner is not None:
+            await runner.cleanup()
+        await super().close()
+
     async def setup_hook(self) -> None:
         database()
+        try:
+            await start_dashboard_api(self)
+        except OSError:
+            log.exception("No se pudo iniciar la API del dashboard")
         self.add_view(TicketPanelView())
         self.add_view(TicketControlView())
         self.add_view(TicketRatingView())
@@ -871,7 +881,7 @@ class GalaxyProBot(commands.Bot):
             log.info("Sincronizados %s comandos globales", len(synced))
 
 
-bot = Galaxy ProBot(
+bot = GalaxyProBot(
     command_prefix=commands.when_mentioned_or(PREFIX),
     intents=intents,
     case_insensitive=True,
