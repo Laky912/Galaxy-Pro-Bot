@@ -1352,6 +1352,41 @@ async def api_dashboard_redeem_code(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "invalid_json"}, status=400)
     code = str(payload.get("code", "") if isinstance(payload, dict) else "").strip().upper()
+    if code == "THEFREE":
+        connection = database()
+        now = int(time.time())
+        code_hash = dashboard_token_hash("THEFREE")
+        granted = []
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            for feature in PREMIUM_FEATURES:
+                cursor = connection.execute(
+                    """INSERT OR IGNORE INTO dashboard_entitlements(
+                         guild_id,feature,code_hash,redeemed_by,redeemed_at
+                       ) VALUES(?,?,?,?,?)""",
+                    (guild_id, feature, code_hash, str(session_row["user_id"]), now),
+                )
+                if cursor.rowcount:
+                    granted.append(feature)
+            connection.commit()
+        except sqlite3.Error:
+            connection.rollback()
+            log.exception("No se pudo aplicar el código especial THEFREE")
+            return web.json_response({
+                "error": "redemption_failed",
+                "message": "No se pudo desbloquear Premium en este momento."
+            }, status=500)
+        current = database().execute(
+            "SELECT feature FROM dashboard_entitlements WHERE guild_id=? ORDER BY feature",
+            (guild_id,),
+        ).fetchall()
+        return web.json_response({
+            "ok": True,
+            "special": True,
+            "unlocked": granted,
+            "features": [str(item["feature"]) for item in current],
+            "message": "THEFREE ha activado todas las funciones Premium para este servidor."
+        })
     if not re.fullmatch(r"GALAXY-[A-F0-9]{8}-[A-F0-9]{8}", code):
         return web.json_response({"error": "invalid_code", "message": "El formato del código no es válido."}, status=400)
     code_hash = dashboard_token_hash(code)
@@ -2245,6 +2280,8 @@ async def ticket_panel(interaction: discord.Interaction, canal: discord.TextChan
 @bot.tree.command(name="ticket-edit", description="Edita el título y descripción del panel de tickets.")
 async def ticket_edit(interaction: discord.Interaction, titulo: str = None, descripcion: str = None) -> None:
     if not await staff_only(interaction):
+        return
+    if not await require_premium(interaction, "appearance_plus"):
         return
     if not titulo and not descripcion:
         return await interaction.response.send_message("Indica el título o la descripción que quieres cambiar.", ephemeral=True)
