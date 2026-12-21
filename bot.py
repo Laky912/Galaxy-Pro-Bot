@@ -2042,16 +2042,22 @@ async def lock(interaction: discord.Interaction, motivo: str = "Canal cerrado te
         )
 
     await interaction.response.defer()
-    everyone = interaction.guild.default_role
-    overwrite = interaction.channel.overwrites_for(everyone)
-    overwrite.send_messages = False
-    overwrite.send_messages_in_threads = False
-    overwrite.create_public_threads = False
-    overwrite.create_private_threads = False
+    # Bloquear @everyone y todos los roles asignados del servidor.
+    # Así se eliminan los permisos de escritura concedidos directamente a roles.
+    roles_to_lock = [interaction.guild.default_role, *[
+        role for role in interaction.guild.roles
+        if role != interaction.guild.default_role and not role.managed
+    ]]
     try:
-        await interaction.channel.set_permissions(
-            everyone, overwrite=overwrite, reason=f"Galaxy Pro: {motivo}"[:500]
-        )
+        for role in roles_to_lock:
+            overwrite = interaction.channel.overwrites_for(role)
+            overwrite.send_messages = False
+            overwrite.send_messages_in_threads = False
+            overwrite.create_public_threads = False
+            overwrite.create_private_threads = False
+            await interaction.channel.set_permissions(
+                role, overwrite=overwrite, reason=f"Galaxy Pro: {motivo}"[:500]
+            )
     except discord.Forbidden:
         return await interaction.followup.send(
             "No pude bloquear el canal. Necesito el permiso **Gestionar permisos** o **Gestionar canales**, y mi rol debe estar por encima de los roles afectados.",
@@ -2066,7 +2072,8 @@ async def lock(interaction: discord.Interaction, motivo: str = "Canal cerrado te
     await interaction.followup.send(
         f"🔒 **Canal bloqueado** por {interaction.user.mention}.\n"
         f"**Motivo:** {discord.utils.escape_markdown(motivo)}\n"
-        "Se han restringido también los mensajes y la creación de hilos para @everyone."
+        f"Se restringieron los mensajes y la creación de hilos para @everyone y los roles configurados ({len(roles_to_lock)} roles).\n"
+        "Los administradores de Discord siguen pudiendo escribir por diseño."
     )
 
 
@@ -2080,16 +2087,21 @@ async def unlock(interaction: discord.Interaction) -> None:
         )
 
     await interaction.response.defer()
-    everyone = interaction.guild.default_role
-    overwrite = interaction.channel.overwrites_for(everyone)
-    overwrite.send_messages = None
-    overwrite.send_messages_in_threads = None
-    overwrite.create_public_threads = None
-    overwrite.create_private_threads = None
+    # Restaurar la herencia de permisos para @everyone y todos los roles.
+    roles_to_unlock = [interaction.guild.default_role, *[
+        role for role in interaction.guild.roles
+        if role != interaction.guild.default_role and not role.managed
+    ]]
     try:
-        await interaction.channel.set_permissions(
-            everyone, overwrite=overwrite, reason="Galaxy Pro: canal desbloqueado"
-        )
+        for role in roles_to_unlock:
+            overwrite = interaction.channel.overwrites_for(role)
+            overwrite.send_messages = None
+            overwrite.send_messages_in_threads = None
+            overwrite.create_public_threads = None
+            overwrite.create_private_threads = None
+            await interaction.channel.set_permissions(
+                role, overwrite=overwrite, reason="Galaxy Pro: canal desbloqueado"
+            )
     except discord.Forbidden:
         return await interaction.followup.send(
             "No pude desbloquear el canal. Comprueba que tengo permiso para gestionar los permisos del canal.",
@@ -2101,7 +2113,7 @@ async def unlock(interaction: discord.Interaction) -> None:
             ephemeral=True,
         )
 
-    await interaction.followup.send("🔓 **Canal desbloqueado.** Se restauraron los permisos heredados de @everyone.")
+    await interaction.followup.send("🔓 **Canal desbloqueado.** Se restauró la herencia de permisos para @everyone y los roles del servidor.")
 
 
 @bot.tree.command(name="automod-palabras", description="Consulta, añade o elimina términos del filtro.")
