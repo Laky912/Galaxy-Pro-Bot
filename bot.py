@@ -852,7 +852,7 @@ intents.members = True
 intents.message_content = True
 intents.invites = True
 
-class Galaxy ProBot(commands.Bot):
+class GalaxyProBot(commands.Bot):
     async def setup_hook(self) -> None:
         database()
         self.add_view(TicketPanelView())
