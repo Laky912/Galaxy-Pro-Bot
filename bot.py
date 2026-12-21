@@ -2270,15 +2270,14 @@ def economy_add(guild_id: int, user_id: int, wallet: int = 0, bank: int = 0) -> 
     database().commit()
 
 def economy_charge(guild_id: int, user_id: int, amount: int) -> bool:
-    row = economy_account(guild_id, user_id)
-    if int(row["wallet"]) < amount:
-        return False
-    database().execute(
-        "UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=?",
-        (amount, guild_id, user_id),
+    economy_account(guild_id, user_id)
+    connection = database()
+    cursor = connection.execute(
+        "UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=? AND wallet>=?",
+        (amount, guild_id, user_id, amount),
     )
-    database().commit()
-    return True
+    connection.commit()
+    return cursor.rowcount == 1
 
 def economy_embed(title: str, description: str, guild_id: int) -> discord.Embed:
     card = embed(title, description, guild_id=guild_id)
@@ -2315,20 +2314,23 @@ async def balance(interaction: discord.Interaction, miembro: discord.Member = No
 async def daily(interaction: discord.Interaction) -> None:
     if not await require_economy(interaction):
         return
-    row = economy_account(interaction.guild.id, interaction.user.id)
+    economy_account(interaction.guild.id, interaction.user.id)
     now = int(time.time())
-    remaining = 86400 - (now - int(row["last_daily"]))
-    if remaining > 0:
+    connection = database()
+    cursor = connection.execute(
+        "UPDATE economy SET wallet=wallet+?, last_daily=? "
+        "WHERE guild_id=? AND user_id=? AND last_daily<=?",
+        (DAILY_REWARD, now, interaction.guild.id, interaction.user.id, now - 86400),
+    )
+    connection.commit()
+    if cursor.rowcount != 1:
+        row = economy_account(interaction.guild.id, interaction.user.id)
+        remaining = max(1, 86400 - (now - int(row["last_daily"])))
         hours, remainder = divmod(remaining, 3600)
         return await interaction.response.send_message(
             f"Ya reclamaste tu recompensa. Vuelve en **{hours} h {remainder // 60} min**.",
             ephemeral=True,
         )
-    database().execute(
-        "UPDATE economy SET wallet=wallet+?, last_daily=? WHERE guild_id=? AND user_id=?",
-        (DAILY_REWARD, now, interaction.guild.id, interaction.user.id),
-    )
-    database().commit()
     await interaction.response.send_message(
         embed=economy_embed("Recompensa diaria", f"Has recibido **{DAILY_REWARD:,} {CURRENCY}**.", interaction.guild.id)
     )
@@ -2337,21 +2339,24 @@ async def daily(interaction: discord.Interaction) -> None:
 async def work(interaction: discord.Interaction) -> None:
     if not await require_economy(interaction):
         return
-    row = economy_account(interaction.guild.id, interaction.user.id)
+    economy_account(interaction.guild.id, interaction.user.id)
     now = int(time.time())
-    remaining = WORK_COOLDOWN - (now - int(row["last_work"]))
-    if remaining > 0:
+    reward = random.randint(75, 180)
+    connection = database()
+    cursor = connection.execute(
+        "UPDATE economy SET wallet=wallet+?, last_work=? "
+        "WHERE guild_id=? AND user_id=? AND last_work<=?",
+        (reward, now, interaction.guild.id, interaction.user.id, now - WORK_COOLDOWN),
+    )
+    connection.commit()
+    if cursor.rowcount != 1:
+        row = economy_account(interaction.guild.id, interaction.user.id)
+        remaining = max(1, WORK_COOLDOWN - (now - int(row["last_work"])))
         minutes, seconds = divmod(remaining, 60)
         return await interaction.response.send_message(
             f"Necesitas descansar **{minutes} min {seconds} s** antes de volver a trabajar.",
             ephemeral=True,
         )
-    reward = random.randint(75, 180)
-    database().execute(
-        "UPDATE economy SET wallet=wallet+?, last_work=? WHERE guild_id=? AND user_id=?",
-        (reward, now, interaction.guild.id, interaction.user.id),
-    )
-    database().commit()
     await interaction.response.send_message(
         embed=economy_embed("Jornada completada", f"Has ganado **{reward:,} {CURRENCY}**.", interaction.guild.id)
     )
@@ -2390,28 +2395,32 @@ async def pay(interaction: discord.Interaction, miembro: discord.Member, cantida
 async def deposit(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 1000000]) -> None:
     if not await require_economy(interaction):
         return
-    row = economy_account(interaction.guild.id, interaction.user.id)
-    if int(row["wallet"]) < cantidad:
-        return await interaction.response.send_message("No tienes esa cantidad en tu cartera.", ephemeral=True)
-    database().execute(
-        "UPDATE economy SET wallet=wallet-?, bank=bank+? WHERE guild_id=? AND user_id=?",
-        (cantidad, cantidad, interaction.guild.id, interaction.user.id),
+    economy_account(interaction.guild.id, interaction.user.id)
+    connection = database()
+    cursor = connection.execute(
+        "UPDATE economy SET wallet=wallet-?, bank=bank+? "
+        "WHERE guild_id=? AND user_id=? AND wallet>=?",
+        (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
-    database().commit()
+    connection.commit()
+    if cursor.rowcount != 1:
+        return await interaction.response.send_message("No tienes esa cantidad en tu cartera.", ephemeral=True)
     await interaction.response.send_message(f"Has depositado **{cantidad:,} {CURRENCY}** en el banco.")
 
 @bot.tree.command(name="withdraw", description="Retira monedas del banco a tu cartera.")
 async def withdraw(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 1000000]) -> None:
     if not await require_economy(interaction):
         return
-    row = economy_account(interaction.guild.id, interaction.user.id)
-    if int(row["bank"]) < cantidad:
-        return await interaction.response.send_message("No tienes esa cantidad en el banco.", ephemeral=True)
-    database().execute(
-        "UPDATE economy SET bank=bank-?, wallet=wallet+? WHERE guild_id=? AND user_id=?",
-        (cantidad, cantidad, interaction.guild.id, interaction.user.id),
+    economy_account(interaction.guild.id, interaction.user.id)
+    connection = database()
+    cursor = connection.execute(
+        "UPDATE economy SET bank=bank-?, wallet=wallet+? "
+        "WHERE guild_id=? AND user_id=? AND bank>=?",
+        (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
-    database().commit()
+    connection.commit()
+    if cursor.rowcount != 1:
+        return await interaction.response.send_message("No tienes esa cantidad en el banco.", ephemeral=True)
     await interaction.response.send_message(f"Has retirado **{cantidad:,} {CURRENCY}** del banco.")
 
 @bot.tree.command(name="topcoins", description="Muestra el ranking de riqueza del servidor.")
@@ -2616,7 +2625,7 @@ async def userinfo(interaction: discord.Interaction, miembro: discord.Member = N
         f"Información de {member}",
         f"**ID:** {member.id}\n"
         f"**Cuenta creada:** <t:{int(member.created_at.timestamp())}:R>\n"
-        f"**Entrada al servidor:** <t:{int(member.joined_at.timestamp())}:R>\n"
+        f"**Entrada al servidor:** {f'<t:{int(member.joined_at.timestamp())}:R>' if member.joined_at else 'No disponible'}\n"
         f"**Roles:** {len(member.roles) - 1}",
         guild_id=member.guild.id,
     )
