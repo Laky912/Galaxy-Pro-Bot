@@ -1169,6 +1169,17 @@ def guild_has_premium_feature(guild_id: int, feature: str) -> bool:
     return row is not None
 
 
+async def require_premium(interaction: discord.Interaction, feature: str) -> bool:
+    if not interaction.guild or not guild_has_premium_feature(interaction.guild.id, feature):
+        feature_name = PREMIUM_FEATURES.get(feature, "esta función Premium")
+        await interaction.response.send_message(
+            f"🔒 **{feature_name}** está bloqueado. Canjea un código en la sección Codes del dashboard.",
+            ephemeral=True,
+        )
+        return False
+    return True
+
+
 def validate_dashboard_settings(values, guild_id: int | None = None):
     if not isinstance(values, dict) or len(values) > 40:
         return web.json_response({"error": "settings_object_required"}, status=400)
@@ -1561,7 +1572,7 @@ async def on_member_join(member: discord.Member) -> None:
     except (discord.Forbidden, discord.HTTPException):
         pass
 
-    if used_invite and used_invite.inviter and get_setting(guild.id, "invites_enabled", True):
+    if used_invite and used_invite.inviter and get_setting(guild.id, "invites_enabled", True) and guild_has_premium_feature(guild.id, "community_plus"):
         database().execute(
             """INSERT INTO invites(guild_id,user_id,count) VALUES(?,?,1)
                ON CONFLICT(guild_id,user_id) DO UPDATE SET count=count+1""",
@@ -1641,11 +1652,12 @@ async def on_message(message: discord.Message) -> None:
         member = message.author
         if not (member.guild_permissions.manage_messages or member.guild_permissions.administrator):
             if get_setting(message.guild.id, "automod_enabled", False):
-                bad_word = filtered_word(message.content, message.guild.id) if get_setting(message.guild.id, "automod_words_enabled", True) else None
-                invite_block = get_setting(message.guild.id, "automod_invites", False) and bool(
+                automod_plus = guild_has_premium_feature(message.guild.id, "automod_plus")
+                bad_word = filtered_word(message.content, message.guild.id) if automod_plus and get_setting(message.guild.id, "automod_words_enabled", True) else None
+                invite_block = automod_plus and get_setting(message.guild.id, "automod_invites", False) and bool(
                     re.search(r"(discord\.gg/|discord(?:app)?\.com/invite/)", message.content, re.I)
                 )
-                links_block = get_setting(message.guild.id, "automod_links", False) and bool(
+                links_block = automod_plus and get_setting(message.guild.id, "automod_links", False) and bool(
                     re.search(r"https?://", message.content, re.I)
                 )
                 if bad_word or invite_block or links_block:
@@ -1685,7 +1697,7 @@ async def on_message(message: discord.Message) -> None:
 
         key = (message.guild.id, member.id)
         now = time.monotonic()
-        if get_setting(message.guild.id, "levels_enabled", False) and now - xp_cooldowns.get(key, 0) >= 60:
+        if get_setting(message.guild.id, "levels_enabled", False) and guild_has_premium_feature(message.guild.id, "community_plus") and now - xp_cooldowns.get(key, 0) >= 60:
             xp_cooldowns[key] = now
             gained = random.randint(8, 15)
             database().execute(
@@ -1814,11 +1826,13 @@ async def setup_logs(interaction: discord.Interaction, canal: discord.TextChanne
 async def setup_automod(
     interaction: discord.Interaction,
     canal_avisos: discord.TextChannel = None,
-    palabras: bool = True,
+    palabras: bool = False,
     invitaciones: bool = False,
     enlaces: bool = False,
 ) -> None:
     if not await staff_only(interaction):
+        return
+    if (palabras or invitaciones or enlaces) and not await require_premium(interaction, "automod_plus"):
         return
     channel = canal_avisos or interaction.channel
     set_setting(interaction.guild.id, "automod_enabled", True)
@@ -1847,6 +1861,8 @@ async def setup_staff(interaction: discord.Interaction, rol: discord.Role) -> No
 async def setup_invites(interaction: discord.Interaction, activado: bool = True) -> None:
     if not await staff_only(interaction):
         return
+    if activado and not await require_premium(interaction, "community_plus"):
+        return
     set_setting(interaction.guild.id, "invites_enabled", activado)
     await interaction.response.send_message(
         "Seguimiento de invitaciones activado." if activado else "Seguimiento de invitaciones desactivado.",
@@ -1857,6 +1873,8 @@ async def setup_invites(interaction: discord.Interaction, activado: bool = True)
 @setup_group.command(name="niveles", description="Activa o desactiva XP y niveles por actividad.")
 async def setup_levels(interaction: discord.Interaction, activado: bool = True) -> None:
     if not await staff_only(interaction):
+        return
+    if activado and not await require_premium(interaction, "community_plus"):
         return
     set_setting(interaction.guild.id, "levels_enabled", activado)
     await interaction.response.send_message(
@@ -1919,6 +1937,9 @@ async def configurar(interaction: discord.Interaction, clave: str, valor: str) -
             ephemeral=True,
         )
     setting_key, kind = CONFIG_OPTIONS[key]
+    required_feature = PREMIUM_SETTING_FEATURES.get(setting_key)
+    if required_feature and not await require_premium(interaction, required_feature):
+        return
     raw = valor.strip()
 
     if kind in ("role", "category", "text_channel"):
@@ -2052,6 +2073,8 @@ async def ticket_personalizar(
 ) -> None:
     if not await staff_only(interaction):
         return
+    if not await require_premium(interaction, "tickets_plus"):
+        return
     key = normalize_text(categoria).replace(" ", "-")
     valid_keys = {item[0] for item in TICKET_CATEGORIES}
     valid_keys.update(get_setting(interaction.guild.id, "ticket_custom_categories", []))
@@ -2124,6 +2147,8 @@ async def ticket_categoria(
     pregunta: str = "Describe tu solicitud.",
 ) -> None:
     if not await staff_only(interaction):
+        return
+    if not await require_premium(interaction, "tickets_plus"):
         return
     key = normalize_text(clave).replace(" ", "-")
     key = re.sub(r"[^a-z0-9_-]", "", key)[:24]
@@ -2458,6 +2483,8 @@ async def unlock(interaction: discord.Interaction) -> None:
     app_commands.Choice(name="Eliminar", value="eliminar"),
 ])
 async def automod_words(interaction: discord.Interaction, accion: app_commands.Choice[str], palabra: str = None) -> None:
+    if not await require_premium(interaction, "automod_plus"):
+        return
     words = list(get_setting(interaction.guild.id, "automod_words", DEFAULT_WORDS))
     if accion.value == "ver":
         return await interaction.response.send_message("**Palabras filtradas:**\n" + (", ".join(words[:80]) or "Lista vacía."), ephemeral=True)
@@ -2479,6 +2506,8 @@ async def automod_words(interaction: discord.Interaction, accion: app_commands.C
 
 @bot.tree.command(name="invites", description="Consulta cuántas invitaciones tienes.")
 async def invites(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    if not await require_premium(interaction, "community_plus"):
+        return
     target = miembro or interaction.user
     row = database().execute(
         "SELECT count FROM invites WHERE guild_id=? AND user_id=?",
@@ -2490,6 +2519,8 @@ async def invites(interaction: discord.Interaction, miembro: discord.Member = No
 
 @bot.tree.command(name="topinvites", description="Muestra el ranking de invitaciones.")
 async def topinvites(interaction: discord.Interaction) -> None:
+    if not await require_premium(interaction, "community_plus"):
+        return
     rows = database().execute(
         "SELECT user_id,count FROM invites WHERE guild_id=? ORDER BY count DESC LIMIT 10",
         (interaction.guild.id,),
@@ -2613,6 +2644,8 @@ async def drop(interaction: discord.Interaction, premio: str, cantidad: app_comm
 
 @bot.tree.command(name="nivel", description="Consulta el nivel y la experiencia de un miembro.")
 async def nivel(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    if not await require_premium(interaction, "community_plus"):
+        return
     target = miembro or interaction.user
     row = database().execute(
         "SELECT xp,level FROM levels WHERE guild_id=? AND user_id=?",
@@ -2625,6 +2658,8 @@ async def nivel(interaction: discord.Interaction, miembro: discord.Member = None
 
 @bot.tree.command(name="topniveles", description="Muestra el ranking de experiencia.")
 async def topniveles(interaction: discord.Interaction) -> None:
+    if not await require_premium(interaction, "community_plus"):
+        return
     rows = database().execute(
         "SELECT user_id,xp,level FROM levels WHERE guild_id=? ORDER BY xp DESC LIMIT 10",
         (interaction.guild.id,),
@@ -2688,6 +2723,8 @@ def economy_embed(title: str, description: str, guild_id: int) -> discord.Embed:
 async def require_economy(interaction: discord.Interaction, games: bool = False) -> bool:
     if not interaction.guild:
         await interaction.response.send_message("Este comando solo está disponible en un servidor.", ephemeral=True)
+        return False
+    if not await require_premium(interaction, "community_plus"):
         return False
     setting = "games_enabled" if games else "economy_enabled"
     if get_setting(interaction.guild.id, setting, True) is False:
