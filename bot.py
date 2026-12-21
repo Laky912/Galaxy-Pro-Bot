@@ -1211,9 +1211,6 @@ async def configurar(interaction: discord.Interaction, clave: str, valor: str) -
             ephemeral=True,
         )
     setting_key, kind = CONFIG_OPTIONS[key]
-    required_feature = PREMIUM_SETTING_FEATURES.get(setting_key)
-    if required_feature and not await require_premium(interaction, required_feature):
-        return
     raw = valor.strip()
 
     if kind in ("role", "category", "text_channel"):
