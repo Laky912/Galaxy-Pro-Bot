@@ -1293,6 +1293,242 @@ async def config_lista(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(embed=embed("Galaxy Pro | Configuración", "\n".join(lines), guild_id=guild_id), ephemeral=True)
 
 
+
+CONFIG_GROUPS = {
+    "tickets": {
+        "label": "Tickets",
+        "description": "Panel, categorías, roles y transcripciones.",
+        "keys": ["rol_staff", "mencionar_staff_tickets", "prefijo_ticket", "pie_panel_tickets", "categoria_tickets", "canal_panel_tickets", "canal_transcripciones", "canal_valoraciones", "titulo_panel_tickets", "descripcion_panel_tickets", "campo_nick_ticket", "max_tickets_abiertos", "color_paneles"],
+    },
+    "bienvenidas": {
+        "label": "Bienvenidas y despedidas",
+        "description": "Canales y mensajes automáticos.",
+        "keys": ["canal_bienvenidas", "texto_bienvenida", "canal_despedidas", "texto_despedida", "canal_boost", "texto_boost"],
+    },
+    "seguridad": {
+        "label": "Seguridad y AutoMod",
+        "description": "Filtros, enlaces e invitaciones.",
+        "keys": ["canal_automod", "automod_activado", "filtrar_palabras", "bloquear_invitaciones", "bloquear_enlaces"],
+    },
+    "comunidad": {
+        "label": "Comunidad",
+        "description": "Invitaciones, niveles, sugerencias y economía.",
+        "keys": ["canal_sugerencias", "invitaciones_activadas", "niveles_activados", "economia_activada", "minijuegos_activados"],
+    },
+    "general": {
+        "label": "General",
+        "description": "Registros y apariencia.",
+        "keys": ["canal_logs", "color_embeds"],
+    },
+}
+
+CONFIG_LABELS = {
+    "rol_staff": "Rol de Staff",
+    "mencionar_staff_tickets": "Mencionar Staff en tickets",
+    "prefijo_ticket": "Prefijo de tickets",
+    "pie_panel_tickets": "Pie del panel de tickets",
+    "categoria_tickets": "Categoría de tickets",
+    "canal_panel_tickets": "Canal del panel de tickets",
+    "canal_transcripciones": "Canal de transcripciones",
+    "canal_valoraciones": "Canal de valoraciones",
+    "canal_bienvenidas": "Canal de bienvenidas",
+    "texto_bienvenida": "Mensaje de bienvenida",
+    "canal_despedidas": "Canal de despedidas",
+    "texto_despedida": "Mensaje de despedida",
+    "canal_boost": "Canal de boosts",
+    "texto_boost": "Mensaje de boost",
+    "canal_logs": "Canal de registros",
+    "canal_sugerencias": "Canal de sugerencias",
+    "canal_automod": "Canal de avisos AutoMod",
+    "automod_activado": "Activar AutoMod",
+    "filtrar_palabras": "Filtrar palabras",
+    "bloquear_invitaciones": "Bloquear invitaciones",
+    "bloquear_enlaces": "Bloquear enlaces",
+    "invitaciones_activadas": "Seguimiento de invitaciones",
+    "niveles_activados": "Sistema de niveles",
+    "titulo_panel_tickets": "Título del panel de tickets",
+    "descripcion_panel_tickets": "Descripción del panel de tickets",
+    "campo_nick_ticket": "Etiqueta del campo de usuario",
+    "max_tickets_abiertos": "Máximo de tickets abiertos",
+    "color_embeds": "Color de embeds",
+    "color_paneles": "Color del panel",
+    "economia_activada": "Sistema de economía",
+    "minijuegos_activados": "Minijuegos",
+}
+
+def config_current_value(guild: discord.Guild, key: str) -> str:
+    setting_key, kind = CONFIG_OPTIONS[key]
+    value = get_setting(guild.id, setting_key)
+    if value is None:
+        return ""
+    if kind == "role":
+        obj = guild.get_role(int(value))
+        return obj.mention if obj else str(value)
+    if kind in ("category", "text_channel"):
+        obj = guild.get_channel(int(value))
+        return obj.mention if obj else str(value)
+    if kind == "bool":
+        return "true" if value else "false"
+    return str(value)
+
+def save_config_value(guild: discord.Guild, key: str, raw: str) -> str:
+    setting_key, kind = CONFIG_OPTIONS[key]
+    raw = raw.strip()
+    if kind in ("role", "category", "text_channel"):
+        numeric = re.sub(r"[^0-9]", "", raw)
+        if not numeric:
+            raise ValueError("Indica una mención o ID válido.")
+        obj = guild.get_role(int(numeric)) if kind == "role" else guild.get_channel(int(numeric))
+        if obj is None:
+            raise ValueError("No encuentro ese rol o canal en este servidor.")
+        if kind == "role" and not isinstance(obj, discord.Role):
+            raise ValueError("Ese ID no corresponde a un rol.")
+        if kind == "category" and not isinstance(obj, discord.CategoryChannel):
+            raise ValueError("Ese ID no corresponde a una categoría.")
+        if kind == "text_channel" and not isinstance(obj, discord.TextChannel):
+            raise ValueError("Ese ID no corresponde a un canal de texto.")
+        stored, shown = obj.id, obj.mention
+    elif kind == "bool":
+        truthy = {"true", "1", "si", "sí", "on", "activar", "activado", "yes"}
+        falsy = {"false", "0", "no", "off", "desactivar", "desactivado"}
+        normalized = raw.lower()
+        if normalized not in truthy | falsy:
+            raise ValueError("Usa true o false.")
+        stored = normalized in truthy
+        shown = "Activado" if stored else "Desactivado"
+    elif kind == "int":
+        try:
+            stored = int(raw)
+        except ValueError:
+            raise ValueError("Este ajuste requiere un número entero.")
+        if not 1 <= stored <= 10:
+            raise ValueError("El límite debe estar entre 1 y 10.")
+        shown = str(stored)
+    elif kind == "color":
+        clean = raw.lstrip("#")
+        if not re.fullmatch(r"[0-9a-fA-F]{6}", clean):
+            raise ValueError("Usa un color hexadecimal de seis caracteres, por ejemplo 8B5CF6.")
+        stored = "#" + clean.upper()
+        shown = stored
+    else:
+        limit = 3500 if setting_key == "ticket_panel_description" else 1500
+        if not raw or len(raw) > limit:
+            raise ValueError(f"El texto debe tener entre 1 y {limit} caracteres.")
+        stored, shown = raw, raw[:120]
+    set_setting(guild.id, setting_key, stored)
+    return shown
+
+class ConfigValueModal(discord.ui.Modal):
+    def __init__(self, key: str, guild: discord.Guild):
+        self.key = key
+        self.guild = guild
+        label = CONFIG_LABELS.get(key, key.replace("_", " ").title())
+        setting_key, kind = CONFIG_OPTIONS[key]
+        current = config_current_value(guild, key)
+        style = discord.TextStyle.paragraph if kind == "text" else discord.TextStyle.short
+        limit = 3500 if setting_key == "ticket_panel_description" else (1500 if kind == "text" else 100)
+        super().__init__(title=f"Editar: {label}"[:45], timeout=300)
+        self.value_input = discord.ui.TextInput(
+            label=label[:45],
+            placeholder="Escribe un valor; para activar/desactivar usa true o false.",
+            default=current[:limit] if current else None,
+            style=style,
+            max_length=limit,
+            required=True,
+        )
+        self.add_item(self.value_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await staff_only(interaction):
+            return
+        try:
+            shown = save_config_value(self.guild, self.key, self.value_input.value)
+        except ValueError as exc:
+            return await interaction.response.send_message(str(exc), ephemeral=True)
+        await interaction.response.send_message(
+            f"**{CONFIG_LABELS.get(self.key, self.key)}** se guardó correctamente.\nValor: {shown}\n\nSi cambiaste el diseño del panel de tickets, vuelve a publicarlo con /ticket-panel.",
+            ephemeral=True,
+        )
+
+class ConfigSettingSelect(discord.ui.Select):
+    def __init__(self, category: str):
+        group = CONFIG_GROUPS[category]
+        options = [
+            discord.SelectOption(
+                label=CONFIG_LABELS.get(key, key.replace("_", " ").title())[:100],
+                value=key,
+                description=f"Actual: {config_current_value(self.view.guild, key)[:90] or 'Sin configurar'}",
+            )
+            for key in group["keys"]
+        ]
+        super().__init__(placeholder="Elige qué ajuste quieres editar…", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(ConfigValueModal(self.values[0], interaction.guild))
+
+class ConfigCategorySelect(discord.ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label=data["label"], value=key, description=data["description"])
+            for key, data in CONFIG_GROUPS.items()
+        ]
+        super().__init__(placeholder="Selecciona una sección…", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        category = self.values[0]
+        await interaction.response.edit_message(
+            embed=embed(
+                f"Galaxy Pro | {CONFIG_GROUPS[category]['label']}",
+                "Selecciona el ajuste que quieres modificar. Se abrirá un formulario y el cambio se guardará en este servidor.",
+                guild_id=interaction.guild.id,
+            ),
+            view=ConfigSettingsView(interaction.guild, category),
+        )
+
+class ConfigBackButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(label="Volver a secciones", style=discord.ButtonStyle.secondary, emoji="↩️")
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(
+            embed=embed(
+                "Galaxy Pro | Personalización",
+                "Elige qué parte del bot quieres configurar. Todos los ajustes se guardan por servidor.",
+                guild_id=interaction.guild.id,
+            ),
+            view=PersonalizarView(interaction.guild),
+        )
+
+class PersonalizarView(discord.ui.View):
+    def __init__(self, guild: discord.Guild):
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.add_item(ConfigCategorySelect())
+
+class ConfigSettingsView(discord.ui.View):
+    def __init__(self, guild: discord.Guild, category: str):
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.add_item(ConfigSettingSelect(category))
+        self.add_item(ConfigBackButton())
+
+@bot.tree.command(name="personalizar", description="Abre el panel interactivo para configurar Galaxy Pro.")
+async def personalizar(interaction: discord.Interaction) -> None:
+    if not await staff_only(interaction):
+        return
+    await interaction.response.send_message(
+        embed=embed(
+            "Galaxy Pro | Panel de personalización",
+            "Configura todos los sistemas desde este panel.\n\n"
+            "Selecciona una sección y después el ajuste que quieras cambiar. "
+            "Se abrirá un formulario para guardar el nuevo valor. Los cambios son independientes en cada servidor.",
+            guild_id=interaction.guild.id,
+        ),
+        view=PersonalizarView(interaction.guild),
+        ephemeral=True,
+    )
+
+
 @bot.tree.command(name="ticket-personalizar", description="Personaliza nombre, emoji, descripción o formulario de un departamento.")
 @app_commands.describe(
     categoria="Clave del departamento, por ejemplo soporte, reporte o colaboraciones",
