@@ -1162,22 +1162,14 @@ def read_dashboard_settings(guild_id: int) -> dict:
 
 
 def guild_has_premium_feature(guild_id: int, feature: str) -> bool:
-    row = database().execute(
-        "SELECT 1 FROM dashboard_entitlements WHERE guild_id=? AND feature=?",
-        (guild_id, feature),
-    ).fetchone()
-    return row is not None
+    # Todas las funciones existentes son gratuitas por ahora.
+    # Los futuros módulos de pago tendrán controles separados.
+    return True
 
 
 async def require_premium(interaction: discord.Interaction, feature: str) -> bool:
-    if not interaction.guild or not guild_has_premium_feature(interaction.guild.id, feature):
-        feature_name = PREMIUM_FEATURES.get(feature, "esta función Premium")
-        await interaction.response.send_message(
-            f"🔒 **{feature_name}** está bloqueado. Canjea un código en la sección Codes del dashboard.",
-            ephemeral=True,
-        )
-        return False
-    return True
+    # Compatibilidad temporal: todas las funciones actuales están habilitadas gratis.
+    return interaction.guild is not None
 
 
 def validate_dashboard_settings(values, guild_id: int | None = None):
