@@ -1921,9 +1921,11 @@ async def ticket_mover(interaction: discord.Interaction, categoria: discord.Cate
 
 
 @bot.tree.command(name="ticket-renombrar", description="Cambia el nombre del ticket actual.")
-async def ticket_renombrar(interaction: discord.Interaction, nombre: app_commands.Range[str, 2, 80]) -> None:
+async def ticket_renombrar(interaction: discord.Interaction, nombre: str) -> None:
     if not await staff_only(interaction):
         return
+    if len(nombre.strip()) < 2 or len(nombre.strip()) > 80:
+        return await interaction.response.send_message("El nombre debe tener entre 2 y 80 caracteres.", ephemeral=True)
     if not ticket_info(interaction.channel_id):
         return await interaction.response.send_message("Este canal no es un ticket abierto.", ephemeral=True)
     safe_name = re.sub(r"[^a-z0-9-]", "-", nombre.lower()).strip("-")[:80]
