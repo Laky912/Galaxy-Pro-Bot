@@ -2521,6 +2521,8 @@ async def pay(interaction: discord.Interaction, miembro: discord.Member, cantida
         "UPDATE economy SET wallet=wallet+? WHERE guild_id=? AND user_id=?",
         (cantidad, interaction.guild.id, miembro.id),
     )
+    economy_log(interaction.guild.id, interaction.user.id, -cantidad, f"Transferencia enviada a {miembro.id}")
+    economy_log(interaction.guild.id, miembro.id, cantidad, f"Transferencia recibida de {interaction.user.id}")
     connection.commit()
     await interaction.response.send_message(
         embed=economy_embed("Transferencia realizada", f"{interaction.user.mention} envió **{cantidad:,} {CURRENCY}** a {miembro.mention}.", interaction.guild.id)
@@ -2537,6 +2539,8 @@ async def deposit(interaction: discord.Interaction, cantidad: app_commands.Range
         "WHERE guild_id=? AND user_id=? AND wallet>=?",
         (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
+    if cursor.rowcount == 1:
+        economy_log(interaction.guild.id, interaction.user.id, -cantidad, "Depósito bancario")
     connection.commit()
     if cursor.rowcount != 1:
         return await interaction.response.send_message("No tienes esa cantidad en tu cartera.", ephemeral=True)
@@ -2553,6 +2557,8 @@ async def withdraw(interaction: discord.Interaction, cantidad: app_commands.Rang
         "WHERE guild_id=? AND user_id=? AND bank>=?",
         (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
+    if cursor.rowcount == 1:
+        economy_log(interaction.guild.id, interaction.user.id, cantidad, "Retirada bancaria")
     connection.commit()
     if cursor.rowcount != 1:
         return await interaction.response.send_message("No tienes esa cantidad en el banco.", ephemeral=True)
@@ -2646,6 +2652,7 @@ def start_game_bet(guild_id: int, user_id: int, amount: int) -> bool:
         "UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=?",
         (amount, guild_id, user_id),
     )
+    economy_log(guild_id, user_id, -amount, "Apuesta de minijuego")
     connection.commit()
     return True
 
@@ -3296,7 +3303,7 @@ async def ruleta(interaction: discord.Interaction, cantidad: app_commands.Range[
         or (tipo.value == "par" and number != 0 and number % 2 == 0)
         or (tipo.value == "impar" and number % 2 == 1)
     )
-    payout = cantidad * (14 if tipo.value == "verde" else 2) if won else 0
+    payout = cantidad * (36 if tipo.value == "verde" else 2) if won else 0
     if payout:
         economy_add(interaction.guild.id, interaction.user.id, wallet=payout, reason="Premio de ruleta")
     result_color = "🟢" if outcome == "verde" else ("🔴" if outcome == "rojo" else "⚫")
