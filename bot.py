@@ -140,6 +140,23 @@ def database() -> sqlite3.Connection:
                 item_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(guild_id,user_id,item_key)
             );
+            CREATE TABLE IF NOT EXISTS economy_jobs(
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                profession TEXT NOT NULL DEFAULT 'repartidor',
+                xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY(guild_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS economy_cooldowns(
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                action TEXT NOT NULL, expires_at INTEGER NOT NULL,
+                PRIMARY KEY(guild_id,user_id,action)
+            );
+            CREATE TABLE IF NOT EXISTS economy_transactions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL, description TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             """
         )
         # Migraciones compatibles con bases de datos ya existentes.
@@ -2311,9 +2328,15 @@ STARTING_BALANCE = 500
 DAILY_REWARD = 250
 WORK_COOLDOWN = 1800
 SHOP_ITEMS = {
-    "cofre": ("Cofre estelar", 450, "Un cofre coleccionable."),
-    "pocion": ("Poción energética", 250, "Una poción para tu colección."),
-    "gema": ("Gema galáctica", 1200, "Una gema rara de la galaxia."),
+    "cofre": ("Cofre estelar", 450, "Ábrelo para conseguir monedas o premios raros."),
+    "pocion": ("Poción energética", 250, "Restablece el tiempo de espera de trabajo."),
+    "gema": ("Gema galáctica", 1200, "Una gema rara de colección."),
+    "cania": ("Caña de pesca", 650, "Mejora las recompensas de /pescar."),
+    "pico": ("Pico reforzado", 800, "Mejora las recompensas de /minar."),
+    "kit_caza": ("Kit de caza", 900, "Mejora las recompensas de /cazar."),
+    "amuleto": ("Amuleto de la suerte", 1500, "Un objeto de colección de gran valor."),
+    "caja": ("Caja de suministros", 300, "Una caja con una pequeña recompensa."),
+    "medalla": ("Medalla estelar", 2200, "Una medalla para coleccionistas."),
 }
 
 def economy_account(guild_id: int, user_id: int):
@@ -2327,23 +2350,47 @@ def economy_account(guild_id: int, user_id: int):
         "SELECT * FROM economy WHERE guild_id=? AND user_id=?", (guild_id, user_id)
     ).fetchone()
 
-def economy_add(guild_id: int, user_id: int, wallet: int = 0, bank: int = 0) -> None:
-    economy_account(guild_id, user_id)
+def economy_log(guild_id: int, user_id: int, amount: int, description: str) -> None:
+    if amount == 0:
+        return
     database().execute(
+        "INSERT INTO economy_transactions(guild_id,user_id,amount,description,created_at) VALUES(?,?,?,?,?)",
+        (guild_id, user_id, amount, description[:160], int(time.time())),
+    )
+
+
+def economy_add(
+    guild_id: int, user_id: int, wallet: int = 0, bank: int = 0,
+    reason: str = "Movimiento",
+) -> None:
+    if wallet < 0 or bank < 0:
+        raise ValueError("economy_add solo admite importes positivos.")
+    economy_account(guild_id, user_id)
+    connection = database()
+    connection.execute(
         "UPDATE economy SET wallet=wallet+?, bank=bank+? WHERE guild_id=? AND user_id=?",
         (wallet, bank, guild_id, user_id),
     )
-    database().commit()
+    economy_log(guild_id, user_id, wallet + bank, reason)
+    connection.commit()
 
-def economy_charge(guild_id: int, user_id: int, amount: int) -> bool:
+
+def economy_charge(
+    guild_id: int, user_id: int, amount: int, reason: str = "Gasto",
+) -> bool:
+    if amount <= 0:
+        return False
     economy_account(guild_id, user_id)
     connection = database()
     cursor = connection.execute(
         "UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=? AND wallet>=?",
         (amount, guild_id, user_id, amount),
     )
+    if cursor.rowcount == 1:
+        economy_log(guild_id, user_id, -amount, reason)
     connection.commit()
     return cursor.rowcount == 1
+
 
 def economy_embed(title: str, description: str, guild_id: int) -> discord.Embed:
     card = embed(title, description, guild_id=guild_id)
@@ -2383,10 +2430,11 @@ async def daily(interaction: discord.Interaction) -> None:
     economy_account(interaction.guild.id, interaction.user.id)
     now = int(time.time())
     connection = database()
+    reward = int(get_setting(interaction.guild.id, "daily_reward", DAILY_REWARD))
     cursor = connection.execute(
         "UPDATE economy SET wallet=wallet+?, last_daily=? "
         "WHERE guild_id=? AND user_id=? AND last_daily<=?",
-        (DAILY_REWARD, now, interaction.guild.id, interaction.user.id, now - 86400),
+        (reward, now, interaction.guild.id, interaction.user.id, now - 86400),
     )
     connection.commit()
     if cursor.rowcount != 1:
@@ -2397,36 +2445,57 @@ async def daily(interaction: discord.Interaction) -> None:
             f"Ya reclamaste tu recompensa. Vuelve en **{hours} h {remainder // 60} min**.",
             ephemeral=True,
         )
+    economy_log(interaction.guild.id, interaction.user.id, reward, "Recompensa diaria")
+    connection.commit()
     await interaction.response.send_message(
-        embed=economy_embed("Recompensa diaria", f"Has recibido **{DAILY_REWARD:,} {CURRENCY}**.", interaction.guild.id)
+        embed=economy_embed("Recompensa diaria", f"Has recibido **{reward:,} {CURRENCY}**.", interaction.guild.id)
     )
 
-@bot.tree.command(name="work", description="Trabaja para ganar monedas.")
+@bot.tree.command(name="work", description="Trabaja en tu profesión para ganar monedas y experiencia.")
 async def work(interaction: discord.Interaction) -> None:
     if not await require_economy(interaction):
         return
     economy_account(interaction.guild.id, interaction.user.id)
+    job = get_active_job(interaction.guild.id, interaction.user.id)
+    profession = JOB_TYPES.get(job["profession"], JOB_TYPES["repartidor"])
     now = int(time.time())
-    reward = random.randint(75, 180)
+    cooldown = int(get_setting(interaction.guild.id, "work_cooldown_minutes", 30)) * 60
+    level = int(job["level"])
+    reward = int(random.randint(profession["minimum"], profession["maximum"]) * (1 + min(level - 1, 20) * 0.04))
+    gained_xp = random.randint(12, 22)
+    new_xp = int(job["xp"]) + gained_xp
+    new_level = min(25, 1 + new_xp // 100)
     connection = database()
+    connection.execute("BEGIN IMMEDIATE")
     cursor = connection.execute(
         "UPDATE economy SET wallet=wallet+?, last_work=? "
         "WHERE guild_id=? AND user_id=? AND last_work<=?",
-        (reward, now, interaction.guild.id, interaction.user.id, now - WORK_COOLDOWN),
+        (reward, now, interaction.guild.id, interaction.user.id, now - cooldown),
     )
-    connection.commit()
     if cursor.rowcount != 1:
+        connection.rollback()
         row = economy_account(interaction.guild.id, interaction.user.id)
-        remaining = max(1, WORK_COOLDOWN - (now - int(row["last_work"])))
+        remaining = max(1, cooldown - (now - int(row["last_work"])))
         minutes, seconds = divmod(remaining, 60)
         return await interaction.response.send_message(
             f"Necesitas descansar **{minutes} min {seconds} s** antes de volver a trabajar.",
             ephemeral=True,
         )
-    await interaction.response.send_message(
-        embed=economy_embed("Jornada completada", f"Has ganado **{reward:,} {CURRENCY}**.", interaction.guild.id)
+    connection.execute(
+        "UPDATE economy_jobs SET xp=?, level=? WHERE guild_id=? AND user_id=?",
+        (new_xp, new_level, interaction.guild.id, interaction.user.id),
     )
-
+    economy_log(interaction.guild.id, interaction.user.id, reward, f"Trabajo: {profession['name']}")
+    connection.commit()
+    level_note = f"\n¡Has subido al nivel **{new_level}** de profesión!" if new_level > level else ""
+    await interaction.response.send_message(
+        embed=economy_embed(
+            f"Jornada completada · {profession['name']}",
+            f"{profession['description']}\n\nHas ganado **{reward:,} {CURRENCY}** y **{gained_xp} XP**."
+            f"\nNivel profesional: **{new_level}**{level_note}",
+            interaction.guild.id,
+        )
+    )
 @bot.tree.command(name="pay", description="Envía monedas a otro miembro.")
 async def pay(interaction: discord.Interaction, miembro: discord.Member, cantidad: app_commands.Range[int, 1, 1000000]) -> None:
     if not await require_economy(interaction):
@@ -2452,6 +2521,8 @@ async def pay(interaction: discord.Interaction, miembro: discord.Member, cantida
         "UPDATE economy SET wallet=wallet+? WHERE guild_id=? AND user_id=?",
         (cantidad, interaction.guild.id, miembro.id),
     )
+    economy_log(interaction.guild.id, interaction.user.id, -cantidad, f"Transferencia enviada a {miembro.id}")
+    economy_log(interaction.guild.id, miembro.id, cantidad, f"Transferencia recibida de {interaction.user.id}")
     connection.commit()
     await interaction.response.send_message(
         embed=economy_embed("Transferencia realizada", f"{interaction.user.mention} envió **{cantidad:,} {CURRENCY}** a {miembro.mention}.", interaction.guild.id)
@@ -2468,6 +2539,8 @@ async def deposit(interaction: discord.Interaction, cantidad: app_commands.Range
         "WHERE guild_id=? AND user_id=? AND wallet>=?",
         (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
+    if cursor.rowcount == 1:
+        economy_log(interaction.guild.id, interaction.user.id, -cantidad, "Depósito bancario")
     connection.commit()
     if cursor.rowcount != 1:
         return await interaction.response.send_message("No tienes esa cantidad en tu cartera.", ephemeral=True)
@@ -2484,6 +2557,8 @@ async def withdraw(interaction: discord.Interaction, cantidad: app_commands.Rang
         "WHERE guild_id=? AND user_id=? AND bank>=?",
         (cantidad, cantidad, interaction.guild.id, interaction.user.id, cantidad),
     )
+    if cursor.rowcount == 1:
+        economy_log(interaction.guild.id, interaction.user.id, cantidad, "Retirada bancaria")
     connection.commit()
     if cursor.rowcount != 1:
         return await interaction.response.send_message("No tienes esa cantidad en el banco.", ephemeral=True)
@@ -2522,6 +2597,12 @@ async def shop(interaction: discord.Interaction) -> None:
     app_commands.Choice(name="Cofre estelar", value="cofre"),
     app_commands.Choice(name="Poción energética", value="pocion"),
     app_commands.Choice(name="Gema galáctica", value="gema"),
+    app_commands.Choice(name="Caña de pesca", value="cania"),
+    app_commands.Choice(name="Pico reforzado", value="pico"),
+    app_commands.Choice(name="Kit de caza", value="kit_caza"),
+    app_commands.Choice(name="Amuleto de la suerte", value="amuleto"),
+    app_commands.Choice(name="Caja de suministros", value="caja"),
+    app_commands.Choice(name="Medalla estelar", value="medalla"),
 ])
 async def buy(interaction: discord.Interaction, item: app_commands.Choice[str], cantidad: app_commands.Range[int, 1, 10] = 1) -> None:
     if not await require_economy(interaction):
@@ -2563,13 +2644,15 @@ def start_game_bet(guild_id: int, user_id: int, amount: int) -> bool:
         "SELECT wallet FROM economy WHERE guild_id=? AND user_id=?",
         (guild_id, user_id),
     ).fetchone()
-    if not row or int(row["wallet"]) < amount:
+    maximum_bet = int(get_setting(guild_id, "max_bet", 10000))
+    if not row or int(row["wallet"]) < amount or amount > maximum_bet:
         connection.rollback()
         return False
     connection.execute(
         "UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=?",
         (amount, guild_id, user_id),
     )
+    economy_log(guild_id, user_id, -amount, "Apuesta de minijuego")
     connection.commit()
     return True
 
@@ -2582,7 +2665,7 @@ async def coinflip(interaction: discord.Interaction, cantidad: app_commands.Rang
     if not await require_economy(interaction, games=True):
         return
     if not start_game_bet(interaction.guild.id, interaction.user.id, cantidad):
-        return await interaction.response.send_message("No tienes suficientes monedas.", ephemeral=True)
+        return await interaction.response.send_message("No tienes saldo suficiente o superas la apuesta máxima configurada.", ephemeral=True)
     result = random.choice(["cara", "cruz"])
     won = result == eleccion.value
     payout = cantidad * 2 if won else 0
@@ -2648,6 +2731,783 @@ async def rps(interaction: discord.Interaction, cantidad: app_commands.Range[int
     else:
         detail = f"El bot eligió **{bot_choice}**. Perdiste **{cantidad:,} {CURRENCY}**."
     await interaction.response.send_message(embed=economy_embed("Piedra, papel o tijera", detail, interaction.guild.id))
+
+
+
+
+# ---------------------------------------------------------------------------
+# ECONOMÍA AVANZADA · PROFESIONES · ACTIVIDADES · MINIJUEGOS
+# ---------------------------------------------------------------------------
+
+JOB_TYPES = {
+    "repartidor": {"name": "Repartidor", "minimum": 90, "maximum": 160, "description": "Repartes paquetes y pedidos por toda la galaxia."},
+    "cocinero": {"name": "Cocinero", "minimum": 110, "maximum": 190, "description": "Preparas platos para viajeros y tripulaciones."},
+    "pescador": {"name": "Pescador", "minimum": 105, "maximum": 180, "description": "Trabajas en los puertos y mercados espaciales."},
+    "minero": {"name": "Minero", "minimum": 130, "maximum": 220, "description": "Extraes minerales y cristales de asteroides."},
+    "mecanico": {"name": "Mecánico", "minimum": 140, "maximum": 235, "description": "Reparas naves, motores y estaciones."},
+    "medico": {"name": "Médico", "minimum": 165, "maximum": 260, "description": "Atiendes a la tripulación de las estaciones."},
+    "programador": {"name": "Programador", "minimum": 185, "maximum": 295, "description": "Desarrollas sistemas y automatizaciones."},
+    "cientifico": {"name": "Científico", "minimum": 205, "maximum": 335, "description": "Investigas tecnología y fenómenos espaciales."},
+    "explorador": {"name": "Explorador", "minimum": 220, "maximum": 350, "description": "Descubres rutas y planetas desconocidos."},
+    "astronauta": {"name": "Astronauta", "minimum": 250, "maximum": 400, "description": "Participas en misiones de alto riesgo y recompensa."},
+}
+
+
+def get_active_job(guild_id: int, user_id: int):
+    connection = database()
+    connection.execute(
+        "INSERT OR IGNORE INTO economy_jobs(guild_id,user_id,profession,xp,level) VALUES(?,?,'repartidor',0,1)",
+        (guild_id, user_id),
+    )
+    connection.commit()
+    return connection.execute(
+        "SELECT * FROM economy_jobs WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    ).fetchone()
+
+
+def format_economy_time(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    days, remainder = divmod(seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, secs = divmod(remainder, 60)
+    parts = []
+    if days:
+        parts.append(f"{days} d")
+    if hours:
+        parts.append(f"{hours} h")
+    if minutes:
+        parts.append(f"{minutes} min")
+    if not parts:
+        parts.append(f"{secs} s")
+    return " ".join(parts)
+
+
+def claim_economy_cooldown(guild_id: int, user_id: int, action: str, seconds: int) -> int:
+    connection = database()
+    now = int(time.time())
+    connection.execute("BEGIN IMMEDIATE")
+    row = connection.execute(
+        "SELECT expires_at FROM economy_cooldowns WHERE guild_id=? AND user_id=? AND action=?",
+        (guild_id, user_id, action),
+    ).fetchone()
+    if row and int(row["expires_at"]) > now:
+        remaining = int(row["expires_at"]) - now
+        connection.rollback()
+        return remaining
+    connection.execute(
+        """INSERT INTO economy_cooldowns(guild_id,user_id,action,expires_at) VALUES(?,?,?,?)
+           ON CONFLICT(guild_id,user_id,action) DO UPDATE SET expires_at=excluded.expires_at""",
+        (guild_id, user_id, action, now + seconds),
+    )
+    connection.commit()
+    return 0
+
+
+def economy_item_quantity(guild_id: int, user_id: int, item_key: str) -> int:
+    row = database().execute(
+        "SELECT quantity FROM economy_inventory WHERE guild_id=? AND user_id=? AND item_key=?",
+        (guild_id, user_id, item_key),
+    ).fetchone()
+    return int(row["quantity"]) if row else 0
+
+
+def economy_add_item(guild_id: int, user_id: int, item_key: str, quantity: int = 1) -> None:
+    database().execute(
+        """INSERT INTO economy_inventory(guild_id,user_id,item_key,quantity) VALUES(?,?,?,?)
+           ON CONFLICT(guild_id,user_id,item_key) DO UPDATE SET quantity=quantity+excluded.quantity""",
+        (guild_id, user_id, item_key, quantity),
+    )
+    database().commit()
+
+
+async def check_economy_bet(interaction: discord.Interaction, amount: int) -> bool:
+    maximum = int(get_setting(interaction.guild.id, "max_bet", 10000))
+    if amount > maximum:
+        await interaction.response.send_message(
+            f"La apuesta máxima de este servidor es **{maximum:,} {CURRENCY}**.",
+            ephemeral=True,
+        )
+        return False
+    if not start_game_bet(interaction.guild.id, interaction.user.id, amount):
+        await interaction.response.send_message("No tienes saldo suficiente para esa apuesta.", ephemeral=True)
+        return False
+    return True
+
+
+@bot.tree.command(name="trabajos", description="Consulta las profesiones, sus sueldos y tu progreso.")
+async def trabajos(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    job = get_active_job(interaction.guild.id, interaction.user.id)
+    lines = []
+    for key, data in JOB_TYPES.items():
+        marker = " ← tu profesión" if key == job["profession"] else ""
+        lines.append(f"**{data['name']}** · {data['minimum']:,}–{data['maximum']:,} {CURRENCY} por jornada{marker}\n{data['description']}")
+    card = economy_embed("Oficina de empleo galáctica", "\n\n".join(lines), interaction.guild.id)
+    card.set_footer(text="Usa /elegir-trabajo para cambiar de profesión y /work para trabajar.")
+    await interaction.response.send_message(embed=card, ephemeral=True)
+
+
+@bot.tree.command(name="elegir-trabajo", description="Elige tu profesión en Galaxy Pro.")
+@app_commands.choices(profesion=[
+    app_commands.Choice(name="Repartidor", value="repartidor"),
+    app_commands.Choice(name="Cocinero", value="cocinero"),
+    app_commands.Choice(name="Pescador", value="pescador"),
+    app_commands.Choice(name="Minero", value="minero"),
+    app_commands.Choice(name="Mecánico", value="mecanico"),
+    app_commands.Choice(name="Médico", value="medico"),
+    app_commands.Choice(name="Programador", value="programador"),
+    app_commands.Choice(name="Científico", value="cientifico"),
+    app_commands.Choice(name="Explorador", value="explorador"),
+    app_commands.Choice(name="Astronauta", value="astronauta"),
+])
+async def elegir_trabajo(interaction: discord.Interaction, profesion: app_commands.Choice[str]) -> None:
+    if not await require_economy(interaction):
+        return
+    get_active_job(interaction.guild.id, interaction.user.id)
+    database().execute(
+        "UPDATE economy_jobs SET profession=? WHERE guild_id=? AND user_id=?",
+        (profesion.value, interaction.guild.id, interaction.user.id),
+    )
+    database().commit()
+    data = JOB_TYPES[profesion.value]
+    await interaction.response.send_message(
+        embed=economy_embed(
+            "Nuevo contrato firmado",
+            f"Ahora trabajas como **{data['name']}**.\nSueldo base: **{data['minimum']:,}–{data['maximum']:,} {CURRENCY}** por jornada.\nUsa /work para ganar experiencia y subir de nivel.",
+            interaction.guild.id,
+        )
+    )
+
+
+@bot.tree.command(name="ascenso", description="Consulta tu nivel profesional y la experiencia que te falta.")
+async def ascenso(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    if not await require_economy(interaction):
+        return
+    target = miembro or interaction.user
+    job = get_active_job(interaction.guild.id, target.id)
+    data = JOB_TYPES.get(job["profession"], JOB_TYPES["repartidor"])
+    level = int(job["level"])
+    xp = int(job["xp"])
+    progress = xp % 100
+    next_level = "Nivel máximo alcanzado" if level >= 25 else f"Experiencia para el siguiente nivel: **{100 - progress} XP**"
+    card = economy_embed(
+        f"Expediente profesional · {target.display_name}",
+        f"**Profesión:** {data['name']}\n**Nivel:** {level}/25\n**Experiencia total:** {xp:,} XP\n**Progreso:** {progress}/100 XP\n{next_level}\n\nCada nivel aumenta ligeramente el sueldo de /work.",
+        interaction.guild.id,
+    )
+    card.set_thumbnail(url=target.display_avatar.url)
+    await interaction.response.send_message(embed=card)
+
+
+@bot.tree.command(name="weekly", description="Reclama tu recompensa semanal.")
+async def weekly(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "weekly", 604800)
+    if remaining:
+        return await interaction.response.send_message(f"Ya has cobrado esta semana. Vuelve en **{format_economy_time(remaining)}**.", ephemeral=True)
+    reward = 1800
+    economy_add(interaction.guild.id, interaction.user.id, wallet=reward, reason="Recompensa semanal")
+    await interaction.response.send_message(embed=economy_embed("Recompensa semanal", f"Has recibido **{reward:,} {CURRENCY}**.", interaction.guild.id))
+
+
+@bot.tree.command(name="monthly", description="Reclama tu recompensa mensual.")
+async def monthly(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "monthly", 2592000)
+    if remaining:
+        return await interaction.response.send_message(f"Ya has cobrado este mes. Vuelve en **{format_economy_time(remaining)}**.", ephemeral=True)
+    reward = 7500
+    economy_add(interaction.guild.id, interaction.user.id, wallet=reward, reason="Recompensa mensual")
+    await interaction.response.send_message(embed=economy_embed("Recompensa mensual", f"Has recibido **{reward:,} {CURRENCY}**.", interaction.guild.id))
+
+
+@bot.tree.command(name="beg", description="Pide unas monedas a los viajeros de la estación.")
+async def beg(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "beg", 1800)
+    if remaining:
+        return await interaction.response.send_message(f"Has pedido ayuda hace poco. Vuelve en **{format_economy_time(remaining)}**.", ephemeral=True)
+    reward = random.randint(10, 80)
+    economy_add(interaction.guild.id, interaction.user.id, wallet=reward, reason="Donación de viajeros")
+    await interaction.response.send_message(embed=economy_embed("Ayuda recibida", f"Un viajero te ha dado **{reward:,} {CURRENCY}**.", interaction.guild.id))
+
+
+@bot.tree.command(name="crime", description="Intenta un golpe arriesgado para ganar monedas.")
+async def crime(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "crime", 7200)
+    if remaining:
+        return await interaction.response.send_message(f"Vuelve en **{format_economy_time(remaining)}** para intentarlo otra vez.", ephemeral=True)
+    if random.random() < 0.43:
+        reward = random.randint(180, 650)
+        economy_add(interaction.guild.id, interaction.user.id, wallet=reward, reason="Golpe delictivo")
+        message = f"El plan ha salido bien. Has conseguido **{reward:,} {CURRENCY}**."
+    else:
+        fine = random.randint(40, 220)
+        account = economy_account(interaction.guild.id, interaction.user.id)
+        charged = min(fine, int(account["wallet"]))
+        if charged:
+            economy_charge(interaction.guild.id, interaction.user.id, charged, reason="Multa por golpe fallido")
+        message = f"Te han descubierto y has pagado una multa de **{charged:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Golpe arriesgado", message, interaction.guild.id))
+
+
+@bot.tree.command(name="rob", description="Intenta robar una cantidad limitada a otro miembro.")
+async def rob(interaction: discord.Interaction, miembro: discord.Member) -> None:
+    if not await require_economy(interaction):
+        return
+    if miembro.bot or miembro.id == interaction.user.id:
+        return await interaction.response.send_message("Elige a otro miembro real del servidor.", ephemeral=True)
+    economy_account(interaction.guild.id, interaction.user.id)
+    target = economy_account(interaction.guild.id, miembro.id)
+    if int(target["wallet"]) < 50:
+        return await interaction.response.send_message("Ese miembro no lleva suficientes monedas en la cartera.", ephemeral=True)
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "rob", 14400)
+    if remaining:
+        return await interaction.response.send_message(f"Debes esperar **{format_economy_time(remaining)}** antes de intentarlo otra vez.", ephemeral=True)
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    target_row = connection.execute("SELECT wallet FROM economy WHERE guild_id=? AND user_id=?", (interaction.guild.id, miembro.id)).fetchone()
+    actor_row = connection.execute("SELECT wallet FROM economy WHERE guild_id=? AND user_id=?", (interaction.guild.id, interaction.user.id)).fetchone()
+    if not target_row or int(target_row["wallet"]) < 50:
+        connection.rollback()
+        return await interaction.response.send_message("La cartera de ese miembro está vacía.", ephemeral=True)
+    if random.random() < 0.48:
+        stolen = min(int(target_row["wallet"]), random.randint(50, 350))
+        connection.execute("UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=?", (stolen, interaction.guild.id, miembro.id))
+        connection.execute("UPDATE economy SET wallet=wallet+? WHERE guild_id=? AND user_id=?", (stolen, interaction.guild.id, interaction.user.id))
+        economy_log(interaction.guild.id, interaction.user.id, stolen, f"Robo a {miembro.id}")
+        economy_log(interaction.guild.id, miembro.id, -stolen, "Robo recibido")
+        connection.commit()
+        message = f"Has conseguido robar **{stolen:,} {CURRENCY}** a {miembro.mention}."
+    else:
+        fine = min(int(actor_row["wallet"]), random.randint(30, 160))
+        if fine:
+            connection.execute("UPDATE economy SET wallet=wallet-? WHERE guild_id=? AND user_id=?", (fine, interaction.guild.id, interaction.user.id))
+            economy_log(interaction.guild.id, interaction.user.id, -fine, "Multa por robo fallido")
+        connection.commit()
+        message = f"Te han pillado. Has perdido **{fine:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Intento de robo", message, interaction.guild.id))
+
+
+@bot.tree.command(name="interes", description="Recoge el interés diario generado por tus ahorros.")
+async def interes(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    account = economy_account(interaction.guild.id, interaction.user.id)
+    bank = int(account["bank"])
+    if bank < 500:
+        return await interaction.response.send_message("Necesitas al menos **500** monedas en el banco para generar intereses.", ephemeral=True)
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, "interest", 86400)
+    if remaining:
+        return await interaction.response.send_message(f"Vuelve en **{format_economy_time(remaining)}** para recoger tus intereses.", ephemeral=True)
+    reward = min(500, max(1, int(bank * 0.01)))
+    economy_add(interaction.guild.id, interaction.user.id, bank=reward, reason="Interés bancario")
+    await interaction.response.send_message(embed=economy_embed("Intereses abonados", f"Tu banco ha generado **{reward:,} {CURRENCY}**.", interaction.guild.id))
+
+
+async def run_resource_activity(
+    interaction: discord.Interaction, action: str, title: str, tool_key: str,
+    base_min: int, base_max: int, rare_item: str, cooldown: int = 900,
+) -> None:
+    if not await require_economy(interaction):
+        return
+    remaining = claim_economy_cooldown(interaction.guild.id, interaction.user.id, action, cooldown)
+    if remaining:
+        return await interaction.response.send_message(f"Podrás repetir esta actividad en **{format_economy_time(remaining)}**.", ephemeral=True)
+    has_tool = economy_item_quantity(interaction.guild.id, interaction.user.id, tool_key) > 0
+    reward = random.randint(base_min, base_max)
+    if has_tool:
+        reward = int(reward * 1.35)
+    found_rare = random.random() < (0.16 if has_tool else 0.07)
+    economy_add(interaction.guild.id, interaction.user.id, wallet=reward, reason=f"Actividad: {title}")
+    extra = ""
+    if found_rare:
+        economy_add_item(interaction.guild.id, interaction.user.id, rare_item)
+        extra = f"\nHas encontrado un objeto raro: **{SHOP_ITEMS[rare_item][0]}**."
+    tool_note = "Tu herramienta ha aumentado la recompensa." if has_tool else f"Compra **{SHOP_ITEMS[tool_key][0]}** en /shop para mejorar tus ganancias."
+    await interaction.response.send_message(embed=economy_embed(title, f"Has conseguido **{reward:,} {CURRENCY}**.\n{tool_note}{extra}", interaction.guild.id))
+
+
+@bot.tree.command(name="pescar", description="Ve de pesca y consigue monedas y objetos.")
+async def pescar(interaction: discord.Interaction) -> None:
+    await run_resource_activity(interaction, "pescar", "Jornada de pesca", "cania", 65, 155, "gema")
+
+
+@bot.tree.command(name="minar", description="Extrae minerales y cristales para venderlos.")
+async def minar(interaction: discord.Interaction) -> None:
+    await run_resource_activity(interaction, "minar", "Expedición minera", "pico", 85, 185, "gema")
+
+
+@bot.tree.command(name="cazar", description="Explora la zona y consigue recursos.")
+async def cazar(interaction: discord.Interaction) -> None:
+    await run_resource_activity(interaction, "cazar", "Expedición de caza", "kit_caza", 75, 175, "cofre")
+
+
+@bot.tree.command(name="vender", description="Vende objetos de tu inventario a cambio de monedas.")
+@app_commands.choices(objeto=[
+    app_commands.Choice(name="Cofre estelar", value="cofre"),
+    app_commands.Choice(name="Poción energética", value="pocion"),
+    app_commands.Choice(name="Gema galáctica", value="gema"),
+    app_commands.Choice(name="Caña de pesca", value="cania"),
+    app_commands.Choice(name="Pico reforzado", value="pico"),
+    app_commands.Choice(name="Kit de caza", value="kit_caza"),
+    app_commands.Choice(name="Amuleto de la suerte", value="amuleto"),
+    app_commands.Choice(name="Caja de suministros", value="caja"),
+    app_commands.Choice(name="Medalla estelar", value="medalla"),
+])
+async def vender(interaction: discord.Interaction, objeto: app_commands.Choice[str], cantidad: app_commands.Range[int, 1, 100] = 1) -> None:
+    if not await require_economy(interaction):
+        return
+    key = objeto.value
+    price = max(1, int(SHOP_ITEMS[key][1] * 0.45))
+    total = price * cantidad
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    cursor = connection.execute(
+        "UPDATE economy_inventory SET quantity=quantity-? WHERE guild_id=? AND user_id=? AND item_key=? AND quantity>=?",
+        (cantidad, interaction.guild.id, interaction.user.id, key, cantidad),
+    )
+    if cursor.rowcount != 1:
+        connection.rollback()
+        return await interaction.response.send_message("No tienes suficientes unidades de ese objeto.", ephemeral=True)
+    connection.execute("UPDATE economy SET wallet=wallet+? WHERE guild_id=? AND user_id=?", (total, interaction.guild.id, interaction.user.id))
+    economy_log(interaction.guild.id, interaction.user.id, total, f"Venta: {SHOP_ITEMS[key][0]}")
+    connection.commit()
+    await interaction.response.send_message(f"Has vendido **{cantidad} × {SHOP_ITEMS[key][0]}** y recibido **{total:,} {CURRENCY}**.")
+
+
+@bot.tree.command(name="abrir-cofre", description="Abre un cofre estelar y descubre tu premio.")
+async def abrir_cofre(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    cursor = connection.execute(
+        "UPDATE economy_inventory SET quantity=quantity-1 WHERE guild_id=? AND user_id=? AND item_key='cofre' AND quantity>=1",
+        (interaction.guild.id, interaction.user.id),
+    )
+    if cursor.rowcount != 1:
+        connection.rollback()
+        return await interaction.response.send_message("No tienes ningún cofre estelar. Compra uno en /shop.", ephemeral=True)
+    reward = random.randint(250, 1100)
+    found_gem = random.random() < 0.08
+    if found_gem:
+        connection.execute(
+            """INSERT INTO economy_inventory(guild_id,user_id,item_key,quantity) VALUES(?,?,'gema',1)
+               ON CONFLICT(guild_id,user_id,item_key) DO UPDATE SET quantity=quantity+1""",
+            (interaction.guild.id, interaction.user.id),
+        )
+    connection.execute("UPDATE economy SET wallet=wallet+? WHERE guild_id=? AND user_id=?", (reward, interaction.guild.id, interaction.user.id))
+    economy_log(interaction.guild.id, interaction.user.id, reward, "Premio de cofre")
+    connection.commit()
+    rare = "\n¡Además has encontrado una **Gema galáctica**!" if found_gem else ""
+    await interaction.response.send_message(embed=economy_embed("Cofre abierto", f"Has conseguido **{reward:,} {CURRENCY}**.{rare}", interaction.guild.id))
+
+
+@bot.tree.command(name="usar-pocion", description="Usa una poción para restablecer el tiempo de trabajo.")
+async def usar_pocion(interaction: discord.Interaction) -> None:
+    if not await require_economy(interaction):
+        return
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    cursor = connection.execute(
+        "UPDATE economy_inventory SET quantity=quantity-1 WHERE guild_id=? AND user_id=? AND item_key='pocion' AND quantity>=1",
+        (interaction.guild.id, interaction.user.id),
+    )
+    if cursor.rowcount != 1:
+        connection.rollback()
+        return await interaction.response.send_message("No tienes pociones energéticas.", ephemeral=True)
+    connection.execute("UPDATE economy SET last_work=0 WHERE guild_id=? AND user_id=?", (interaction.guild.id, interaction.user.id))
+    connection.commit()
+    await interaction.response.send_message("Has usado una poción. Ya puedes volver a trabajar con **/work**.")
+
+
+@bot.tree.command(name="regalar-item", description="Regala objetos de tu inventario a otro miembro.")
+@app_commands.choices(objeto=[
+    app_commands.Choice(name="Cofre estelar", value="cofre"),
+    app_commands.Choice(name="Poción energética", value="pocion"),
+    app_commands.Choice(name="Gema galáctica", value="gema"),
+    app_commands.Choice(name="Caña de pesca", value="cania"),
+    app_commands.Choice(name="Pico reforzado", value="pico"),
+    app_commands.Choice(name="Kit de caza", value="kit_caza"),
+    app_commands.Choice(name="Amuleto de la suerte", value="amuleto"),
+    app_commands.Choice(name="Caja de suministros", value="caja"),
+    app_commands.Choice(name="Medalla estelar", value="medalla"),
+])
+async def regalar_item(
+    interaction: discord.Interaction, miembro: discord.Member,
+    objeto: app_commands.Choice[str], cantidad: app_commands.Range[int, 1, 25] = 1,
+) -> None:
+    if not await require_economy(interaction):
+        return
+    if miembro.bot or miembro.id == interaction.user.id:
+        return await interaction.response.send_message("Elige a otro miembro real.", ephemeral=True)
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    cursor = connection.execute(
+        "UPDATE economy_inventory SET quantity=quantity-? WHERE guild_id=? AND user_id=? AND item_key=? AND quantity>=?",
+        (cantidad, interaction.guild.id, interaction.user.id, objeto.value, cantidad),
+    )
+    if cursor.rowcount != 1:
+        connection.rollback()
+        return await interaction.response.send_message("No tienes suficientes unidades de ese objeto.", ephemeral=True)
+    connection.execute(
+        """INSERT INTO economy_inventory(guild_id,user_id,item_key,quantity) VALUES(?,?,?,?)
+           ON CONFLICT(guild_id,user_id,item_key) DO UPDATE SET quantity=quantity+excluded.quantity""",
+        (interaction.guild.id, miembro.id, objeto.value, cantidad),
+    )
+    connection.commit()
+    await interaction.response.send_message(f"Has regalado **{cantidad} × {SHOP_ITEMS[objeto.value][0]}** a {miembro.mention}.")
+
+
+@bot.tree.command(name="historial-economia", description="Consulta tus últimos movimientos de Galaxy Coins.")
+async def historial_economia(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    if not await require_economy(interaction):
+        return
+    target = miembro or interaction.user
+    rows = database().execute(
+        "SELECT amount,description,created_at FROM economy_transactions WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT 10",
+        (interaction.guild.id, target.id),
+    ).fetchall()
+    lines = []
+    for row in rows:
+        amount = int(row["amount"])
+        sign = "+" if amount > 0 else ""
+        lines.append(f"**{sign}{amount:,}** {CURRENCY} · {row['description']} · <t:{int(row['created_at'])}:R>")
+    message = "\n".join(lines) if lines else "Todavía no hay movimientos registrados."
+    await interaction.response.send_message(embed=economy_embed(f"Historial · {target.display_name}", message, interaction.guild.id), ephemeral=True)
+
+
+@bot.tree.command(name="perfil-economia", description="Muestra tu perfil, patrimonio y progreso profesional.")
+async def perfil_economia(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    if not await require_economy(interaction):
+        return
+    target = miembro or interaction.user
+    account = economy_account(interaction.guild.id, target.id)
+    job = get_active_job(interaction.guild.id, target.id)
+    profession = JOB_TYPES.get(job["profession"], JOB_TYPES["repartidor"])
+    total = int(account["wallet"]) + int(account["bank"])
+    inventory_count = database().execute(
+        "SELECT COALESCE(SUM(quantity),0) AS total FROM economy_inventory WHERE guild_id=? AND user_id=?",
+        (interaction.guild.id, target.id),
+    ).fetchone()["total"]
+    card = economy_embed(
+        f"Perfil galáctico · {target.display_name}",
+        f"**Patrimonio:** {total:,} {CURRENCY}\n**Cartera:** {int(account['wallet']):,}\n**Banco:** {int(account['bank']):,}\n"
+        f"**Profesión:** {profession['name']} · nivel {int(job['level'])}/25\n**Experiencia:** {int(job['xp']):,} XP\n**Objetos:** {int(inventory_count)}",
+        interaction.guild.id,
+    )
+    card.set_thumbnail(url=target.display_avatar.url)
+    await interaction.response.send_message(embed=card)
+
+
+@bot.tree.command(name="economia-ajustes", description="Configura recompensas, esperas y apuestas de la economía.")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def economia_ajustes(
+    interaction: discord.Interaction,
+    recompensa_diaria: app_commands.Range[int, 50, 10000] = None,
+    espera_trabajo_minutos: app_commands.Range[int, 5, 1440] = None,
+    apuesta_maxima: app_commands.Range[int, 100, 100000] = None,
+    economia: bool = None,
+    minijuegos: bool = None,
+) -> None:
+    guild_id = interaction.guild.id
+    changes = []
+    settings = [
+        ("daily_reward", recompensa_diaria, "Recompensa diaria"),
+        ("work_cooldown_minutes", espera_trabajo_minutos, "Espera de trabajo (minutos)"),
+        ("max_bet", apuesta_maxima, "Apuesta máxima"),
+        ("economy_enabled", economia, "Economía"),
+        ("games_enabled", minijuegos, "Minijuegos"),
+    ]
+    for key, value, label in settings:
+        if value is not None:
+            set_setting(guild_id, key, value)
+            changes.append(f"**{label}:** {value}")
+    if not changes:
+        changes = [
+            f"**Economía:** {'Activada' if get_setting(guild_id, 'economy_enabled', True) else 'Desactivada'}",
+            f"**Minijuegos:** {'Activados' if get_setting(guild_id, 'games_enabled', True) else 'Desactivados'}",
+            f"**Recompensa diaria:** {int(get_setting(guild_id, 'daily_reward', DAILY_REWARD)):,}",
+            f"**Espera de trabajo:** {int(get_setting(guild_id, 'work_cooldown_minutes', 30))} min",
+            f"**Apuesta máxima:** {int(get_setting(guild_id, 'max_bet', 10000)):,}",
+        ]
+    await interaction.response.send_message(embed=economy_embed("Ajustes de economía", "\n".join(changes), guild_id), ephemeral=True)
+
+
+@bot.tree.command(name="monedas-admin", description="Añade, retira o fija el saldo de un miembro.")
+@app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.choices(accion=[
+    app_commands.Choice(name="Añadir", value="add"),
+    app_commands.Choice(name="Retirar", value="remove"),
+    app_commands.Choice(name="Fijar saldo", value="set"),
+])
+@app_commands.choices(cuenta=[
+    app_commands.Choice(name="Cartera", value="wallet"),
+    app_commands.Choice(name="Banco", value="bank"),
+])
+async def monedas_admin(
+    interaction: discord.Interaction, miembro: discord.Member,
+    cantidad: app_commands.Range[int, 1, 10000000],
+    accion: app_commands.Choice[str], cuenta: app_commands.Choice[str],
+) -> None:
+    if miembro.bot:
+        return await interaction.response.send_message("No se puede administrar la economía de un bot.", ephemeral=True)
+    economy_account(interaction.guild.id, miembro.id)
+    connection = database()
+    connection.execute("BEGIN IMMEDIATE")
+    row = connection.execute("SELECT wallet,bank FROM economy WHERE guild_id=? AND user_id=?", (interaction.guild.id, miembro.id)).fetchone()
+    current = int(row[cuenta.value])
+    if accion.value == "add":
+        updated = current + cantidad
+    elif accion.value == "remove":
+        if current < cantidad:
+            connection.rollback()
+            return await interaction.response.send_message("El miembro no tiene ese saldo.", ephemeral=True)
+        updated = current - cantidad
+    else:
+        updated = cantidad
+    connection.execute(f"UPDATE economy SET {cuenta.value}=? WHERE guild_id=? AND user_id=?", (updated, interaction.guild.id, miembro.id))
+    economy_log(interaction.guild.id, miembro.id, updated - current, f"Ajuste administrativo por {interaction.user.id}")
+    connection.commit()
+    await interaction.response.send_message(f"Saldo actualizado para {miembro.mention}: **{updated:,} {CURRENCY}** en {cuenta.name.lower()}.")
+
+
+@bot.tree.command(name="ruleta", description="Apuesta al color o paridad de la ruleta.")
+@app_commands.choices(tipo=[
+    app_commands.Choice(name="Rojo", value="rojo"),
+    app_commands.Choice(name="Negro", value="negro"),
+    app_commands.Choice(name="Par", value="par"),
+    app_commands.Choice(name="Impar", value="impar"),
+    app_commands.Choice(name="Verde (0)", value="verde"),
+])
+async def ruleta(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 100000], tipo: app_commands.Choice[str]) -> None:
+    if not await require_economy(interaction, games=True):
+        return
+    if not await check_economy_bet(interaction, cantidad):
+        return
+    number = random.randint(0, 36)
+    red_numbers = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
+    outcome = "verde" if number == 0 else ("rojo" if number in red_numbers else "negro")
+    won = (
+        (tipo.value == "verde" and number == 0)
+        or (tipo.value == "rojo" and outcome == "rojo")
+        or (tipo.value == "negro" and outcome == "negro")
+        or (tipo.value == "par" and number != 0 and number % 2 == 0)
+        or (tipo.value == "impar" and number % 2 == 1)
+    )
+    payout = cantidad * (36 if tipo.value == "verde" else 2) if won else 0
+    if payout:
+        economy_add(interaction.guild.id, interaction.user.id, wallet=payout, reason="Premio de ruleta")
+    result_color = "🟢" if outcome == "verde" else ("🔴" if outcome == "rojo" else "⚫")
+    message = f"La ruleta ha caído en {result_color} **{number} ({outcome})**.\n"
+    message += f"¡Has cobrado **{payout:,} {CURRENCY}**!" if won else f"Has perdido **{cantidad:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Ruleta galáctica", message, interaction.guild.id))
+
+
+@bot.tree.command(name="adivina", description="Adivina un número del 1 al 10 para ganar monedas.")
+async def adivina(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 100000], numero: app_commands.Range[int, 1, 10]) -> None:
+    if not await require_economy(interaction, games=True):
+        return
+    if not await check_economy_bet(interaction, cantidad):
+        return
+    result = random.randint(1, 10)
+    if numero == result:
+        payout = cantidad * 8
+        economy_add(interaction.guild.id, interaction.user.id, wallet=payout, reason="Premio de adivina")
+        message = f"¡Acertaste! El número era **{result}**. Has ganado **{payout:,} {CURRENCY}**."
+    else:
+        message = f"El número era **{result}**. Has perdido **{cantidad:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Adivina el número", message, interaction.guild.id))
+
+
+TRIVIA_QUESTIONS = [
+    ("¿Qué planeta es conocido como el planeta rojo?", ["Venus", "Marte", "Júpiter", "Mercurio"], "b"),
+    ("¿Cuántos lados tiene un hexágono?", ["Cinco", "Seis", "Siete", "Ocho"], "b"),
+    ("¿Qué lenguaje se usa principalmente en este bot?", ["Java", "Python", "C++", "Ruby"], "b"),
+    ("¿Cuál es el océano más grande?", ["Atlántico", "Índico", "Pacífico", "Ártico"], "c"),
+    ("¿Cuánto es 9 × 7?", ["56", "63", "72", "81"], "b"),
+    ("¿Qué estrella ilumina la Tierra?", ["Sirio", "El Sol", "Polaris", "Vega"], "b"),
+    ("¿Cuál es el símbolo químico del oro?", ["Ag", "Fe", "Au", "O"], "c"),
+    ("¿Cuántos minutos tiene una hora?", ["30", "45", "60", "90"], "c"),
+    ("¿Qué animal es un mamífero?", ["Tiburón", "Delfín", "Trucha", "Pulpo"], "b"),
+    ("¿Cuál es el resultado de 144 ÷ 12?", ["10", "11", "12", "14"], "c"),
+]
+
+
+@bot.tree.command(name="trivia", description="Responde una pregunta de cultura general por monedas.")
+@app_commands.choices(respuesta=[
+    app_commands.Choice(name="A", value="a"),
+    app_commands.Choice(name="B", value="b"),
+    app_commands.Choice(name="C", value="c"),
+    app_commands.Choice(name="D", value="d"),
+])
+async def trivia(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 100000], respuesta: app_commands.Choice[str]) -> None:
+    if not await require_economy(interaction, games=True):
+        return
+    if not await check_economy_bet(interaction, cantidad):
+        return
+    question, options, correct = random.choice(TRIVIA_QUESTIONS)
+    lines = [f"**{letter}.** {option}" for letter, option in zip("ABCD", options)]
+    if respuesta.value == correct:
+        payout = cantidad * 3
+        economy_add(interaction.guild.id, interaction.user.id, wallet=payout, reason="Premio de trivia")
+        result = f"¡Respuesta correcta! Has ganado **{payout:,} {CURRENCY}**."
+    else:
+        result = f"Respuesta incorrecta. La correcta era **{correct.upper()}**. Has perdido **{cantidad:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Trivia galáctica", f"**{question}**\n" + "\n".join(lines) + f"\n\n{result}", interaction.guild.id))
+
+
+@bot.tree.command(name="carrera", description="Apuesta por el ganador de una carrera espacial.")
+@app_commands.choices(competidor=[
+    app_commands.Choice(name="Cometa", value="Cometa"),
+    app_commands.Choice(name="Nova", value="Nova"),
+    app_commands.Choice(name="Rayo", value="Rayo"),
+    app_commands.Choice(name="Sombra", value="Sombra"),
+])
+async def carrera(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 100000], competidor: app_commands.Choice[str]) -> None:
+    if not await require_economy(interaction, games=True):
+        return
+    if not await check_economy_bet(interaction, cantidad):
+        return
+    racers = ["Cometa", "Nova", "Rayo", "Sombra"]
+    progress = {name: random.randint(1, 100) for name in racers}
+    winner = max(progress, key=progress.get)
+    board = "\n".join(f"**{name}** {'▰' * max(1, progress[name] // 10)} {progress[name]}%" for name in racers)
+    if competidor.value == winner:
+        payout = cantidad * 4
+        economy_add(interaction.guild.id, interaction.user.id, wallet=payout, reason="Premio de carrera")
+        result = f"¡{winner} ha ganado! Cobras **{payout:,} {CURRENCY}**."
+    else:
+        result = f"Ha ganado **{winner}**. Has perdido **{cantidad:,} {CURRENCY}**."
+    await interaction.response.send_message(embed=economy_embed("Carrera espacial", f"{board}\n\n{result}", interaction.guild.id))
+
+
+BLACKJACK_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
+
+
+def blackjack_draw() -> str:
+    return random.choice(BLACKJACK_RANKS)
+
+
+def blackjack_value(cards: list[str]) -> int:
+    total = 0
+    aces = 0
+    for card in cards:
+        if card == "A":
+            total += 11
+            aces += 1
+        elif card in {"J", "Q", "K"}:
+            total += 10
+        else:
+            total += int(card)
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+    return total
+
+
+class BlackjackView(discord.ui.View):
+    def __init__(self, guild_id: int, user_id: int, bet: int):
+        super().__init__(timeout=120)
+        self.guild_id = guild_id
+        self.user_id = user_id
+        self.bet = bet
+        self.player_cards = [blackjack_draw(), blackjack_draw()]
+        self.dealer_cards = [blackjack_draw(), blackjack_draw()]
+        self.finished = False
+        self.message = None
+        self.result_text = ""
+
+    def make_embed(self, final: bool = False) -> discord.Embed:
+        dealer_cards = " · ".join(self.dealer_cards) if final else f"{self.dealer_cards[0]} · ❔"
+        dealer_score = f" (**{blackjack_value(self.dealer_cards)}**)" if final else ""
+        return economy_embed(
+            "Blackjack · 21",
+            f"**Tus cartas:** {' · '.join(self.player_cards)} (**{blackjack_value(self.player_cards)}**)\n"
+            f"**Crupier:** {dealer_cards}{dealer_score}\n**Apuesta:** {self.bet:,} {CURRENCY}\n\n"
+            + ("Partida finalizada." if self.finished else "Elige pedir otra carta o plantarte."),
+            self.guild_id,
+        )
+
+    def settle(self) -> None:
+        if self.finished:
+            return
+        self.finished = True
+        player_score = blackjack_value(self.player_cards)
+        while player_score <= 21 and blackjack_value(self.dealer_cards) < 17:
+            self.dealer_cards.append(blackjack_draw())
+        dealer_score = blackjack_value(self.dealer_cards)
+        if player_score > 21:
+            self.result_text = f"Te has pasado con **{player_score}**. Pierdes **{self.bet:,} {CURRENCY}**."
+        elif dealer_score > 21 or player_score > dealer_score:
+            multiplier = 2.5 if player_score == 21 and len(self.player_cards) == 2 else 2
+            payout = int(self.bet * multiplier)
+            economy_add(self.guild_id, self.user_id, wallet=payout, reason="Premio de blackjack")
+            self.result_text = f"¡Has ganado! Recibes **{payout:,} {CURRENCY}**."
+        elif player_score == dealer_score:
+            economy_add(self.guild_id, self.user_id, wallet=self.bet, reason="Devolución de blackjack")
+            self.result_text = f"Empate. Se te devuelve la apuesta de **{self.bet:,} {CURRENCY}**."
+        else:
+            self.result_text = f"El crupier gana. Pierdes **{self.bet:,} {CURRENCY}**."
+        self.clear_items()
+        self.stop()
+
+    @discord.ui.button(label="Pedir carta", style=discord.ButtonStyle.primary, emoji="🃏")
+    async def hit(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("Esta partida pertenece a otra persona.", ephemeral=True)
+        if self.finished:
+            return await interaction.response.send_message("La partida ya ha terminado.", ephemeral=True)
+        self.player_cards.append(blackjack_draw())
+        if blackjack_value(self.player_cards) >= 21:
+            self.settle()
+            card = self.make_embed(final=True)
+            card.description = f"{card.description}\n\n{self.result_text}"
+            await interaction.response.edit_message(embed=card, view=None)
+        else:
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Plantarse", style=discord.ButtonStyle.success, emoji="✋")
+    async def stand(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("Esta partida pertenece a otra persona.", ephemeral=True)
+        if self.finished:
+            return await interaction.response.send_message("La partida ya ha terminado.", ephemeral=True)
+        self.settle()
+        card = self.make_embed(final=True)
+        card.description = f"{card.description}\n\n{self.result_text}"
+        await interaction.response.edit_message(embed=card, view=None)
+
+    async def on_timeout(self) -> None:
+        if self.finished:
+            return
+        self.settle()
+        if self.message:
+            try:
+                card = self.make_embed(final=True)
+                card.description = f"{card.description}\n\n{self.result_text}\n\nPartida cerrada por inactividad."
+                await self.message.edit(embed=card, view=None)
+            except discord.HTTPException:
+                pass
+
+
+@bot.tree.command(name="blackjack", description="Juega al blackjack contra el crupier.")
+async def blackjack(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 100000]) -> None:
+    if not await require_economy(interaction, games=True):
+        return
+    if not await check_economy_bet(interaction, cantidad):
+        return
+    view = BlackjackView(interaction.guild.id, interaction.user.id, cantidad)
+    await interaction.response.send_message(embed=view.make_embed(), view=view)
+    view.message = await interaction.original_response()
 
 
 # ---------------------------------------------------------------------------
@@ -2722,8 +3582,10 @@ async def ayuda(interaction: discord.Interaction) -> None:
         "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /ticket-prioridad, /ticket-mover, /ticket-renombrar, /p-pedir\n"
         "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /limpiar, /lock, /unlock, /automod-palabras\n"
         "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles\n"
-        "**Economía:** /balance, /daily, /work, /pay, /deposit, /withdraw, /topcoins, /shop, /buy, /inventory\n"
-        "**Minijuegos:** /coinflip, /slots, /dice, /rps\n"
+        "**Economía:** /balance, /perfil-economia, /daily, /weekly, /monthly, /work, /trabajos, /elegir-trabajo, /ascenso, /beg, /crime, /rob, /interes, /pay, /deposit, /withdraw, /topcoins, /shop, /buy, /inventory, /vender, /abrir-cofre, /usar-pocion, /regalar-item, /historial-economia\n"
+        "**Minijuegos:** /coinflip, /slots, /dice, /rps, /ruleta, /adivina, /trivia, /carrera, /blackjack\n"
+        "**Actividades:** /pescar, /minar, /cazar\n"
+        "**Gestión económica:** /economia-ajustes, /monedas-admin\n"
         "**Administración:** /anuncio, /autorol\n"
         "**Información:** /userinfo, /serverinfo, /ayuda\n\n"
         "Usa /personalizar para abrir el panel interactivo de configuración. También puedes usar los comandos /setup para ajustes rápidos.",
