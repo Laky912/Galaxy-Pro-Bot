@@ -157,6 +157,13 @@ def database() -> sqlite3.Connection:
                 amount INTEGER NOT NULL, description TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reminders(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                message TEXT NOT NULL, due_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            );
             """
         )
         # Migraciones compatibles con bases de datos ya existentes.
@@ -819,6 +826,8 @@ async def on_ready() -> None:
     log.info("Galaxy Pro conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
     if not giveaway_checker.is_running():
         giveaway_checker.start()
+    if not reminder_checker.is_running():
+        reminder_checker.start()
     for guild in bot.guilds:
         try:
             invites = await guild.invites()
@@ -2282,6 +2291,37 @@ async def giveaway_checker() -> None:
 
 @giveaway_checker.before_loop
 async def before_giveaway_checker() -> None:
+    await bot.wait_until_ready()
+
+
+@tasks.loop(seconds=20)
+async def reminder_checker() -> None:
+    now = int(time.time())
+    due = database().execute(
+        "SELECT * FROM reminders WHERE status='pending' AND due_at<=? ORDER BY due_at LIMIT 50",
+        (now,),
+    ).fetchall()
+    for row in due:
+        try:
+            user = bot.get_user(int(row["user_id"])) or await bot.fetch_user(int(row["user_id"]))
+            card = embed("Recordatorio de Galaxy Pro", str(row["message"]), color=discord.Color.blurple())
+            card.add_field(name="Programado", value=f"<t:{int(row['due_at'])}:F>", inline=False)
+            await user.send(embed=card)
+        except discord.Forbidden:
+            log.info("No se pudo entregar el recordatorio %s: mensajes directos cerrados.", row["id"])
+            database().execute("UPDATE reminders SET status='failed' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+        except (discord.NotFound, discord.HTTPException):
+            log.exception("No se pudo entregar el recordatorio %s", row["id"])
+            database().execute("UPDATE reminders SET status='failed' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+        else:
+            database().execute("UPDATE reminders SET status='sent' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+
+
+@reminder_checker.before_loop
+async def before_reminder_checker() -> None:
     await bot.wait_until_ready()
 
 
