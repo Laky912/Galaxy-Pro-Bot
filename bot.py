@@ -157,6 +157,13 @@ def database() -> sqlite3.Connection:
                 amount INTEGER NOT NULL, description TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reminders(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                message TEXT NOT NULL, due_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            );
             """
         )
         # Migraciones compatibles con bases de datos ya existentes.
@@ -819,6 +826,8 @@ async def on_ready() -> None:
     log.info("Galaxy Pro conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
     if not giveaway_checker.is_running():
         giveaway_checker.start()
+    if not reminder_checker.is_running():
+        reminder_checker.start()
     for guild in bot.guilds:
         try:
             invites = await guild.invites()
@@ -2285,6 +2294,37 @@ async def before_giveaway_checker() -> None:
     await bot.wait_until_ready()
 
 
+@tasks.loop(seconds=20)
+async def reminder_checker() -> None:
+    now = int(time.time())
+    due = database().execute(
+        "SELECT * FROM reminders WHERE status='pending' AND due_at<=? ORDER BY due_at LIMIT 50",
+        (now,),
+    ).fetchall()
+    for row in due:
+        try:
+            user = bot.get_user(int(row["user_id"])) or await bot.fetch_user(int(row["user_id"]))
+            card = embed("Recordatorio de Galaxy Pro", str(row["message"]), color=discord.Color.blurple())
+            card.add_field(name="Programado", value=f"<t:{int(row['due_at'])}:F>", inline=False)
+            await user.send(embed=card)
+        except discord.Forbidden:
+            log.info("No se pudo entregar el recordatorio %s: mensajes directos cerrados.", row["id"])
+            database().execute("UPDATE reminders SET status='failed' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+        except (discord.NotFound, discord.HTTPException):
+            log.exception("No se pudo entregar el recordatorio %s", row["id"])
+            database().execute("UPDATE reminders SET status='failed' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+        else:
+            database().execute("UPDATE reminders SET status='sent' WHERE id=? AND status='pending'", (row["id"],))
+            database().commit()
+
+
+@reminder_checker.before_loop
+async def before_reminder_checker() -> None:
+    await bot.wait_until_ready()
+
+
 @bot.tree.command(name="drop", description="Publica un premio limitado para que alguien lo reclame.")
 async def drop(interaction: discord.Interaction, premio: str, cantidad: app_commands.Range[int, 1, 100] = 1) -> None:
     if not await staff_only(interaction):
@@ -3580,8 +3620,9 @@ async def ayuda(interaction: discord.Interaction) -> None:
         "Galaxy Pro | Centro de ayuda",
         "**Configuración:** /personalizar, /setup tickets, /setup bienvenidas, /setup despedidas, /setup boost, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /config-lista\n"
         "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /ticket-prioridad, /ticket-mover, /ticket-renombrar, /p-pedir\n"
-        "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /limpiar, /lock, /unlock, /automod-palabras\n"
-        "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles\n"
+        "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /unban-list, /limpiar, /purge-user, /purge-bots, /purge-links, /lock, /unlock, /slowmode, /nick, /role-add, /role-remove, /voice-move, /voice-disconnect, /automod-palabras\n"
+        "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles, /reportar\n"
+        "**Utilidades:** /ping, /botinfo, /membercount, /avatar, /canalinfo, /roleinfo, /recordatorio, /mis-recordatorios, /cancelar-recordatorio\n"
         "**Economía:** /balance, /perfil-economia, /daily, /weekly, /monthly, /work, /trabajos, /elegir-trabajo, /ascenso, /beg, /crime, /rob, /interes, /pay, /deposit, /withdraw, /topcoins, /shop, /buy, /inventory, /vender, /abrir-cofre, /usar-pocion, /regalar-item, /historial-economia\n"
         "**Minijuegos:** /coinflip, /slots, /dice, /rps, /ruleta, /adivina, /trivia, /carrera, /blackjack\n"
         "**Actividades:** /pescar, /minar, /cazar\n"
@@ -3603,6 +3644,382 @@ async def prefix_help(ctx: commands.Context) -> None:
 @bot.command(name="status")
 async def prefix_status(ctx: commands.Context) -> None:
     await ctx.send(embed=embed("Estado de Galaxy Pro", f"En línea en **{len(bot.guilds)}** servidor(es). Latencia: **{round(bot.latency * 1000)} ms**.", guild_id=ctx.guild.id if ctx.guild else None))
+
+
+
+# ---------------------------------------------------------------------------
+# MODERACIÓN AVANZADA, ADMINISTRACIÓN Y UTILIDADES
+# ---------------------------------------------------------------------------
+
+BOT_STARTED_AT = time.time()
+
+
+def member_hierarchy_error(interaction: discord.Interaction, target: discord.Member) -> str | None:
+    guild = interaction.guild
+    if guild is None or guild.me is None:
+        return "No he podido verificar la jerarquía de roles del servidor."
+    if target.id == guild.owner_id:
+        return "No se puede modificar al propietario del servidor."
+    if target.top_role >= guild.me.top_role:
+        return "Mi rol más alto debe estar por encima del rol más alto de ese miembro."
+    if interaction.user.id != guild.owner_id and target.top_role >= interaction.user.top_role:
+        return "No puedes modificar a alguien con un rol igual o superior al tuyo."
+    return None
+
+
+def role_hierarchy_error(interaction: discord.Interaction, role: discord.Role) -> str | None:
+    guild = interaction.guild
+    if guild is None or guild.me is None:
+        return "No he podido verificar los permisos del servidor."
+    if role.is_default() or role.managed:
+        return "Ese rol es administrado por Discord o es @everyone y no se puede asignar."
+    if role >= guild.me.top_role:
+        return "Mi rol más alto debe estar por encima del rol que quieres gestionar."
+    if interaction.user.id != guild.owner_id and role >= interaction.user.top_role:
+        return "No puedes gestionar un rol igual o superior al tuyo."
+    return None
+
+
+@bot.tree.command(name="ping", description="Muestra la latencia de Galaxy Pro.")
+async def ping(interaction: discord.Interaction) -> None:
+    latency = round(bot.latency * 1000)
+    card = embed(
+        "Conexión de Galaxy Pro",
+        f"**Latencia de Discord:** {latency} ms\n**Estado:** {'Óptimo' if latency < 150 else 'Conectado'}",
+        guild_id=interaction.guild.id if interaction.guild else None,
+    )
+    await interaction.response.send_message(embed=card, ephemeral=True)
+
+
+@bot.tree.command(name="botinfo", description="Muestra información técnica y tiempo activo del bot.")
+async def botinfo(interaction: discord.Interaction) -> None:
+    uptime = max(0, int(time.time() - BOT_STARTED_AT))
+    days, remainder = divmod(uptime, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    card = embed(
+        "Galaxy Pro · Información",
+        f"**Versión de discord.py:** {discord.__version__}\n"
+        f"**Servidores:** {len(bot.guilds):,}\n"
+        f"**Usuarios aproximados:** {sum(g.member_count or 0 for g in bot.guilds):,}\n"
+        f"**Comandos slash:** {len(bot.tree.get_commands())}\n"
+        f"**Latencia:** {round(bot.latency * 1000)} ms\n"
+        f"**Tiempo activo:** {days} d {hours} h {minutes} min {seconds} s\n"
+        f"**Python:** {os.sys.version.split()[0]}",
+        guild_id=interaction.guild.id if interaction.guild else None,
+    )
+    if bot.user:
+        card.set_thumbnail(url=bot.user.display_avatar.url)
+        card.add_field(name="Cuenta", value=f"{bot.user} · ID {bot.user.id}", inline=False)
+    await interaction.response.send_message(embed=card, ephemeral=True)
+
+
+@bot.tree.command(name="membercount", description="Muestra el número de miembros, personas y bots.")
+async def membercount(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if guild is None:
+        return await deny(interaction, "Este comando solo está disponible en un servidor.")
+    total = guild.member_count or len(guild.members)
+    bots_count = sum(1 for member in guild.members if member.bot)
+    humans = max(0, total - bots_count)
+    card = embed(
+        f"Comunidad de {guild.name}",
+        f"**Miembros totales:** {total:,}\n**Personas:** {humans:,}\n**Bots:** {bots_count:,}\n"
+        f"**Canales:** {len(guild.channels):,}\n**Roles:** {max(0, len(guild.roles) - 1):,}",
+        guild_id=guild.id,
+    )
+    await interaction.response.send_message(embed=card)
+
+
+@bot.tree.command(name="avatar", description="Muestra el avatar de un miembro en tamaño grande.")
+async def avatar(interaction: discord.Interaction, miembro: discord.Member = None) -> None:
+    target = miembro or interaction.user
+    card = embed(
+        f"Avatar de {target}",
+        f"[Abrir imagen original]({target.display_avatar.url})",
+        guild_id=interaction.guild.id if interaction.guild else None,
+    )
+    card.set_image(url=target.display_avatar.url)
+    await interaction.response.send_message(embed=card)
+
+
+@bot.tree.command(name="canalinfo", description="Muestra los detalles de un canal de texto.")
+async def canalinfo(interaction: discord.Interaction, canal: discord.TextChannel = None) -> None:
+    channel = canal or interaction.channel
+    if not isinstance(channel, discord.TextChannel):
+        return await deny(interaction, "Selecciona un canal de texto válido.")
+    category = channel.category.name if channel.category else "Sin categoría"
+    card = embed(
+        f"Canal · #{channel.name}",
+        f"**ID:** {channel.id}\n**Categoría:** {category}\n"
+        f"**Tema:** {(channel.topic or 'Sin descripción')[:700]}\n"
+        f"**Creado:** <t:{int(channel.created_at.timestamp())}:F>\n"
+        f"**Slowmode:** {channel.slowmode_delay} s\n"
+        f"**NSFW:** {'Sí' if channel.nsfw else 'No'}",
+        guild_id=channel.guild.id,
+    )
+    await interaction.response.send_message(embed=card, ephemeral=True)
+
+
+@bot.tree.command(name="roleinfo", description="Muestra los permisos y datos de un rol.")
+async def roleinfo(interaction: discord.Interaction, rol: discord.Role) -> None:
+    permission_labels = {
+        "administrator": "Administrador",
+        "manage_guild": "Gestionar servidor",
+        "manage_roles": "Gestionar roles",
+        "manage_channels": "Gestionar canales",
+        "manage_messages": "Gestionar mensajes",
+        "moderate_members": "Moderar miembros",
+        "ban_members": "Banear miembros",
+        "kick_members": "Expulsar miembros",
+        "manage_webhooks": "Gestionar webhooks",
+        "view_audit_log": "Ver auditoría",
+        "mention_everyone": "Mencionar a todos",
+        "manage_nicknames": "Gestionar apodos",
+        "move_members": "Mover miembros",
+    }
+    active = [label for key, label in permission_labels.items() if getattr(rol.permissions, key, False)]
+    card = embed(
+        f"Rol · {rol.name}",
+        f"**ID:** {rol.id}\n**Color:** {rol.color}\n**Posición:** {rol.position}\n"
+        f"**Miembros:** {len(rol.members)}\n**Visible separado:** {'Sí' if rol.hoist else 'No'}\n"
+        f"**Mencionable:** {'Sí' if rol.mentionable else 'No'}\n"
+        f"**Gestionado por integración:** {'Sí' if rol.managed else 'No'}\n"
+        f"**Permisos destacados:** {', '.join(active) if active else 'Ninguno'}",
+        guild_id=interaction.guild.id,
+    )
+    await interaction.response.send_message(embed=card, ephemeral=True)
+
+
+@bot.tree.command(name="slowmode", description="Configura el modo lento de un canal.")
+@app_commands.checks.has_permissions(manage_channels=True)
+@app_commands.describe(segundos="0 desactiva el modo lento; máximo 21600 segundos", canal="Canal de texto; por defecto, el actual")
+async def slowmode(
+    interaction: discord.Interaction,
+    segundos: app_commands.Range[int, 0, 21600],
+    canal: discord.TextChannel = None,
+) -> None:
+    channel = canal or interaction.channel
+    if not isinstance(channel, discord.TextChannel):
+        return await deny(interaction, "Selecciona un canal de texto.")
+    await channel.edit(slowmode_delay=segundos, reason=f"Slowmode configurado por {interaction.user}")
+    state = "desactivado" if segundos == 0 else f"configurado a {segundos} segundos"
+    await interaction.response.send_message(f"El modo lento de {channel.mention} se ha {state}.")
+    await send_log(interaction.guild, "Modo lento actualizado", f"**Canal:** {channel.mention}\n**Valor:** {segundos} s\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="nick", description="Cambia o restablece el apodo de un miembro.")
+@app_commands.checks.has_permissions(manage_nicknames=True)
+@app_commands.describe(apodo="Nuevo apodo; déjalo vacío para restablecerlo")
+async def nick(interaction: discord.Interaction, miembro: discord.Member, apodo: str = None) -> None:
+    error = member_hierarchy_error(interaction, miembro)
+    if error:
+        return await deny(interaction, error)
+    safe_nick = apodo.strip() if apodo and apodo.strip() else None
+    if apodo is not None and safe_nick is None:
+        return await deny(interaction, "El apodo no puede contener solo espacios.")
+    if safe_nick and len(safe_nick) > 32:
+        return await deny(interaction, "El apodo no puede superar los 32 caracteres.")
+    await miembro.edit(nick=safe_nick, reason=f"Apodo cambiado por {interaction.user}")
+    result = f"**{safe_nick}**" if safe_nick else "restablecido al nombre de usuario"
+    await interaction.response.send_message(f"El apodo de {miembro.mention} se ha {result}.")
+    await send_log(interaction.guild, "Apodo actualizado", f"**Miembro:** {miembro.mention}\n**Nuevo apodo:** {result}\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="role-add", description="Asigna un rol a un miembro.")
+@app_commands.checks.has_permissions(manage_roles=True)
+async def role_add(interaction: discord.Interaction, miembro: discord.Member, rol: discord.Role) -> None:
+    member_error = member_hierarchy_error(interaction, miembro)
+    role_error = role_hierarchy_error(interaction, rol)
+    if member_error or role_error:
+        return await deny(interaction, member_error or role_error)
+    if rol in miembro.roles:
+        return await deny(interaction, f"{miembro.mention} ya tiene el rol {rol.mention}.")
+    await miembro.add_roles(rol, reason=f"Rol asignado por {interaction.user}")
+    await interaction.response.send_message(f"Se ha asignado {rol.mention} a {miembro.mention}.")
+    await send_log(interaction.guild, "Rol asignado", f"**Miembro:** {miembro.mention}\n**Rol:** {rol.mention}\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="role-remove", description="Retira un rol de un miembro.")
+@app_commands.checks.has_permissions(manage_roles=True)
+async def role_remove(interaction: discord.Interaction, miembro: discord.Member, rol: discord.Role) -> None:
+    member_error = member_hierarchy_error(interaction, miembro)
+    role_error = role_hierarchy_error(interaction, rol)
+    if member_error or role_error:
+        return await deny(interaction, member_error or role_error)
+    if rol not in miembro.roles:
+        return await deny(interaction, f"{miembro.mention} no tiene el rol {rol.mention}.")
+    await miembro.remove_roles(rol, reason=f"Rol retirado por {interaction.user}")
+    await interaction.response.send_message(f"Se ha retirado {rol.mention} de {miembro.mention}.")
+    await send_log(interaction.guild, "Rol retirado", f"**Miembro:** {miembro.mention}\n**Rol:** {rol.mention}\n**Moderador:** {interaction.user.mention}")
+
+
+async def purge_messages(interaction: discord.Interaction, cantidad: int, predicate, summary: str) -> None:
+    channel = interaction.channel
+    if not isinstance(channel, discord.TextChannel):
+        return await deny(interaction, "Este comando solo funciona en canales de texto.")
+    await interaction.response.defer(ephemeral=True)
+    deleted = await channel.purge(
+        limit=cantidad,
+        check=predicate,
+        reason=f"Limpieza solicitada por {interaction.user}",
+    )
+    await interaction.followup.send(f"Se han eliminado {len(deleted)} mensajes {summary}.", ephemeral=True)
+    await send_log(interaction.guild, "Limpieza de mensajes", f"**Canal:** {channel.mention}\n**Mensajes eliminados:** {len(deleted)}\n**Filtro:** {summary}\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="purge-user", description="Elimina mensajes recientes de un miembro en este canal.")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def purge_user(
+    interaction: discord.Interaction,
+    miembro: discord.Member,
+    cantidad: app_commands.Range[int, 1, 500] = 100,
+) -> None:
+    await purge_messages(interaction, cantidad, lambda message: message.author.id == miembro.id, f"de {miembro.mention}")
+
+
+@bot.tree.command(name="purge-bots", description="Elimina mensajes recientes enviados por bots.")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def purge_bots(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 500] = 100) -> None:
+    await purge_messages(interaction, cantidad, lambda message: message.author.bot, "de bots")
+
+
+@bot.tree.command(name="purge-links", description="Elimina mensajes recientes que contienen enlaces.")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def purge_links(interaction: discord.Interaction, cantidad: app_commands.Range[int, 1, 500] = 100) -> None:
+    link_pattern = re.compile(r"(?:https?://|discord\.gg/|www\.)\S+", re.IGNORECASE)
+    await purge_messages(interaction, cantidad, lambda message: bool(link_pattern.search(message.content)), "con enlaces")
+
+
+@bot.tree.command(name="unban-list", description="Muestra las cuentas baneadas del servidor.")
+@app_commands.checks.has_permissions(ban_members=True)
+async def unban_list(interaction: discord.Interaction) -> None:
+    await interaction.response.defer(ephemeral=True)
+    entries = [entry async for entry in interaction.guild.bans(limit=100)]
+    if not entries:
+        return await interaction.followup.send("No hay cuentas baneadas en el servidor.", ephemeral=True)
+    lines = [
+        f"**{index}.** {entry.user} (ID {entry.user.id})"
+        + (f" · {discord.utils.escape_markdown(entry.reason)[:120]}" if entry.reason else "")
+        for index, entry in enumerate(entries[:25], 1)
+    ]
+    suffix = f"\n\nMostrando 25 de {len(entries)}." if len(entries) > 25 else ""
+    await interaction.followup.send(
+        embed=embed("Lista de baneos", "\n".join(lines) + suffix, guild_id=interaction.guild.id),
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="reportar", description="Envía un informe privado al equipo de moderación.")
+@app_commands.describe(motivo="Explica qué ha ocurrido y aporta contexto")
+async def reportar(interaction: discord.Interaction, miembro: discord.Member, motivo: str) -> None:
+    if miembro.bot or miembro.id == interaction.user.id:
+        return await deny(interaction, "Selecciona a otro miembro real del servidor.")
+    if not 10 <= len(motivo.strip()) <= 1000:
+        return await deny(interaction, "El motivo debe tener entre 10 y 1000 caracteres.")
+    channel_id = get_setting(interaction.guild.id, "logs_channel_id")
+    channel = interaction.guild.get_channel(int(channel_id)) if channel_id else None
+    if not isinstance(channel, discord.TextChannel):
+        return await deny(interaction, "El servidor todavía no tiene configurado un canal de registros. Contacta con el Staff.")
+    channel_name = getattr(interaction.channel, "mention", "Canal desconocido")
+    card = embed(
+        "Nuevo informe de miembro",
+        f"**Persona señalada:** {miembro.mention} (ID {miembro.id})\n"
+        f"**Informe enviado por:** {interaction.user.mention} (ID {interaction.user.id})\n"
+        f"**Canal:** {channel_name}\n\n**Motivo:**\n{discord.utils.escape_mentions(motivo)}",
+        color=discord.Color.orange(),
+        guild_id=interaction.guild.id,
+    )
+    staff = staff_role(interaction.guild)
+    await channel.send(
+        content=staff.mention if staff else None,
+        embed=card,
+        allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
+    )
+    await interaction.response.send_message("Tu informe se ha enviado al equipo de moderación.", ephemeral=True)
+
+
+@bot.tree.command(name="voice-move", description="Mueve a un miembro a otro canal de voz.")
+@app_commands.checks.has_permissions(move_members=True)
+async def voice_move(interaction: discord.Interaction, miembro: discord.Member, canal: discord.VoiceChannel) -> None:
+    if miembro.voice is None or miembro.voice.channel is None:
+        return await deny(interaction, "Ese miembro no está conectado a un canal de voz.")
+    error = member_hierarchy_error(interaction, miembro)
+    if error:
+        return await deny(interaction, error)
+    await miembro.move_to(canal, reason=f"Movido por {interaction.user}")
+    await interaction.response.send_message(f"{miembro.mention} ha sido movido a {canal.mention}.")
+    await send_log(interaction.guild, "Miembro movido en voz", f"**Miembro:** {miembro.mention}\n**Destino:** {canal.mention}\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="voice-disconnect", description="Desconecta a un miembro de su canal de voz.")
+@app_commands.checks.has_permissions(move_members=True)
+async def voice_disconnect(interaction: discord.Interaction, miembro: discord.Member) -> None:
+    if miembro.voice is None or miembro.voice.channel is None:
+        return await deny(interaction, "Ese miembro no está conectado a un canal de voz.")
+    error = member_hierarchy_error(interaction, miembro)
+    if error:
+        return await deny(interaction, error)
+    old_channel = miembro.voice.channel
+    await miembro.move_to(None, reason=f"Desconectado por {interaction.user}")
+    await interaction.response.send_message(f"{miembro.mention} ha sido desconectado de {old_channel.mention}.")
+    await send_log(interaction.guild, "Miembro desconectado de voz", f"**Miembro:** {miembro.mention}\n**Canal:** {old_channel.mention}\n**Moderador:** {interaction.user.mention}")
+
+
+@bot.tree.command(name="recordatorio", description="Programa un recordatorio privado por mensaje directo.")
+@app_commands.describe(minutos="Tiempo hasta el recordatorio, entre 1 y 10080 minutos", mensaje="Qué quieres que te recuerde")
+async def recordatorio(interaction: discord.Interaction, minutos: app_commands.Range[int, 1, 10080], mensaje: str) -> None:
+    if interaction.guild is None:
+        return await deny(interaction, "Programa recordatorios desde un servidor.")
+    text_value = mensaje.strip()
+    if not text_value or len(text_value) > 500:
+        return await deny(interaction, "El mensaje debe tener entre 1 y 500 caracteres.")
+    now = int(time.time())
+    due_at = now + minutos * 60
+    cursor = database().execute(
+        "INSERT INTO reminders(guild_id,user_id,message,due_at,created_at,status) VALUES(?,?,?,?,?,'pending')",
+        (interaction.guild.id, interaction.user.id, text_value, due_at, now),
+    )
+    database().commit()
+    reminder_id = cursor.lastrowid
+    await interaction.response.send_message(
+        f"Recordatorio #{reminder_id} programado para <t:{due_at}:F>. Te llegará por mensaje directo.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="mis-recordatorios", description="Consulta tus próximos recordatorios.")
+async def mis_recordatorios(interaction: discord.Interaction) -> None:
+    if interaction.guild is None:
+        return await deny(interaction, "Consulta tus recordatorios desde el servidor donde los creaste.")
+    rows = database().execute(
+        "SELECT id,message,due_at FROM reminders WHERE guild_id=? AND user_id=? AND status='pending' ORDER BY due_at LIMIT 15",
+        (interaction.guild.id, interaction.user.id),
+    ).fetchall()
+    if not rows:
+        return await interaction.response.send_message("No tienes recordatorios pendientes.", ephemeral=True)
+    lines = [
+        f"**#{row['id']}** · <t:{int(row['due_at'])}:R>\n{discord.utils.escape_markdown(row['message'])[:120]}"
+        for row in rows
+    ]
+    await interaction.response.send_message(
+        embed=embed("Tus recordatorios", "\n\n".join(lines), guild_id=interaction.guild.id),
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="cancelar-recordatorio", description="Cancela uno de tus recordatorios pendientes.")
+async def cancelar_recordatorio(interaction: discord.Interaction, id_recordatorio: app_commands.Range[int, 1, 2147483647]) -> None:
+    if interaction.guild is None:
+        return await deny(interaction, "Cancela recordatorios desde el servidor donde los creaste.")
+    cursor = database().execute(
+        "DELETE FROM reminders WHERE id=? AND guild_id=? AND user_id=? AND status='pending'",
+        (id_recordatorio, interaction.guild.id, interaction.user.id),
+    )
+    database().commit()
+    if cursor.rowcount != 1:
+        return await deny(interaction, "No existe un recordatorio pendiente con ese ID que te pertenezca.")
+    await interaction.response.send_message(f"Recordatorio #{id_recordatorio} cancelado.", ephemeral=True)
 
 
 # ---------------------------------------------------------------------------
