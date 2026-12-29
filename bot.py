@@ -1018,6 +1018,85 @@ async def on_message(message: discord.Message) -> None:
 
 
 @bot.event
+async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
+    await send_log(
+        channel.guild,
+        "Canal creado",
+        f"**Canal:** {channel.mention if hasattr(channel, 'mention') else channel.name}\n**Tipo:** {type(channel).__name__}\n**ID:** {channel.id}",
+        color=discord.Color.green(),
+    )
+
+
+@bot.event
+async def on_guild_channel_delete(channel: discord.abc.GuildChannel) -> None:
+    await send_log(
+        channel.guild,
+        "Canal eliminado",
+        f"**Canal:** #{channel.name}\n**Tipo:** {type(channel).__name__}\n**ID:** {channel.id}",
+        color=discord.Color.orange(),
+    )
+
+
+@bot.event
+async def on_guild_role_create(role: discord.Role) -> None:
+    await send_log(
+        role.guild,
+        "Rol creado",
+        f"**Rol:** {role.name}\n**ID:** {role.id}\n**Color:** {role.color}",
+        color=discord.Color.green(),
+    )
+
+
+@bot.event
+async def on_guild_role_delete(role: discord.Role) -> None:
+    await send_log(
+        role.guild,
+        "Rol eliminado",
+        f"**Rol:** {role.name}\n**ID:** {role.id}",
+        color=discord.Color.orange(),
+    )
+
+
+@bot.event
+async def on_member_update(before: discord.Member, after: discord.Member) -> None:
+    if before.nick != after.nick:
+        await send_log(
+            after.guild,
+            "Apodo modificado",
+            f"**Antes:** {before.nick or before.name}\n**Después:** {after.nick or after.name}\n**Miembro:** {after.mention}",
+            color=PURPLE,
+            target=after,
+        )
+    before_roles = {role.id: role for role in before.roles if role != before.guild.default_role}
+    after_roles = {role.id: role for role in after.roles if role != after.guild.default_role}
+    added = [role.mention for role_id, role in after_roles.items() if role_id not in before_roles]
+    removed = [role.mention for role_id, role in before_roles.items() if role_id not in after_roles]
+    if added or removed:
+        details = []
+        if added:
+            details.append("**Roles añadidos:** " + ", ".join(added))
+        if removed:
+            details.append("**Roles retirados:** " + ", ".join(removed))
+        await send_log(after.guild, "Roles de miembro actualizados", "\n".join(details), target=after)
+
+
+@bot.event
+async def on_voice_state_update(member: discord.Member, before: discord.VoiceState, after: discord.VoiceState) -> None:
+    if before.channel == after.channel:
+        return
+    if before.channel is None and after.channel is not None:
+        title = "Entrada en canal de voz"
+        details = f"**Miembro:** {member.mention}\n**Canal:** {after.channel.mention}"
+    elif after.channel is None and before.channel is not None:
+        title = "Salida de canal de voz"
+        details = f"**Miembro:** {member.mention}\n**Canal:** {before.channel.mention}"
+    else:
+        title = "Cambio de canal de voz"
+        details = f"**Miembro:** {member.mention}\n**Origen:** {before.channel.mention}\n**Destino:** {after.channel.mention}"
+    await send_log(member.guild, title, details, target=member)
+
+
+@bot.event
 async def on_guild_join(guild: discord.Guild) -> None:
     try:
         invites = await guild.invites()
