@@ -55,14 +55,14 @@ DEFAULT_WORDS = [
 ]
 
 TICKET_CATEGORIES = [
-    ("soporte", "Soporte general", "Dudas, problemas o ayuda.", "❓", "Cuéntanos qué necesitas."),
-    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "🚨", "Describe el error o la conducta e incluye pruebas."),
-    ("media", "Media", "Creadores, contenido y colaboraciones.", "🎥", "Incluye tus redes, estadísticas o propuesta."),
-    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "🛡️", "Explica el motivo de tu solicitud."),
-    ("tienda", "Tienda y compras", "Pagos, rangos y productos.", "🛒", "Indica qué compraste y cuándo."),
-    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "⚖️", "Indica tu sanción y explica por qué solicitas revisarla."),
-    ("alianza", "Alianzas", "Propuestas de colaboración.", "🤝", "Presenta tu servidor o proyecto."),
-    ("otro", "Otro asunto", "Cualquier otra consulta.", "📩", "Describe brevemente tu consulta."),
+    ("soporte", "Soporte general", "Dudas, problemas o ayuda.", "<:emoji_39:1586654988162175048>", "Cuéntanos qué necesitas."),
+    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "<:verificated:1496927874781941911>", "Describe el error o la conducta e incluye pruebas."),
+    ("media", "Media", "Creadores, contenido y colaboraciones.", "<:tiktok:1559258663825309696>", "Incluye tus redes, estadísticas o propuesta."),
+    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "<:verificated:1496927874781941911>", "Explica el motivo de tu solicitud."),
+    ("tienda", "Tienda y compras", "Pagos, rangos y productos.", "<:latambox_cherrybox:1485977945452581015>", "Indica qué compraste y cuándo."),
+    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "<:verificated:1496927874781941911>", "Indica tu sanción y explica por qué solicitas revisarla."),
+    ("alianza", "Alianzas", "Propuestas de colaboración.", "<:bedrock:1582418415841185893>", "Presenta tu servidor o proyecto."),
+    ("otro", "Otro asunto", "Cualquier otra consulta.", "<:aldeano:1467261515160879306>", "Describe brevemente tu consulta."),
 ]
 
 db: sqlite3.Connection | None = None
