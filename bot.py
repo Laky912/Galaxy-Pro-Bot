@@ -43,6 +43,55 @@ PURPLE = discord.Color.from_rgb(139, 92, 246)
 DARK_PURPLE = discord.Color.from_rgb(76, 29, 149)
 DEFAULT_TICKET_CATEGORY_ID = 0
 
+# Emojis personalizados de WatherMc
+EMOJI = {
+    "bienvenida": "<:bienvenida:1583945463407845517>",
+    "tienda": "<:tienda:1583945814970212422>",
+    "horario": "<:horario:1583946144180994240>",
+    "ojos": "<:ojos:1583946276695973959>",
+    "bedrock": "<:Bedrock:1583946330873790567>",
+    "articulos": "<a:articulos_spookmc:1583946419151183885>",
+    "ping_bajo": "<:Ping_Bajo:1583946484250972262>",
+    "ping_medio": "<:Ping_Medio:1583946555441021000>",
+    "ping_on": "<:Ping_on:1583946620905594922>",
+    "top1": "<:top1:1583946707790471249>",
+    "alerta": "<:Alerta:1583946766934610011>",
+    "twitch": "<:Twitch:1583946847636955318>",
+    "topn1": "<:topn1:1583946953484541994>",
+    "topn2": "<:topn2:1583947015707037876>",
+    "topn3": "<:topn3:1583947083554226299>",
+    "topn4": "<:topn4:1583947137115230340>",
+    "topn5": "<:topn5:1583947211736088756>",
+    "boost": "<a:Boost:1583947311632097371>",
+    "tiktok": "<:TIKTOK:1583947420537196786>",
+    "ban": "<:ban~1:1583947628243325080>",
+    "exclam": "<a:exclam:1583947722254319647>",
+    "avisos": "<:avisos:1583947791808598056>",
+    "media": "<:media:1583947900705181726>",
+    "discord": "<:Discord:1583947961174466580>",
+    "ohyea": "<a:OhYea:1584038720401702942>",
+    "cohete": "<:cohete~2:1584038781437214761>",
+    "minecraft": "<:minecraft:1584038867055673344>",
+    "fire": "<a:Fire:1584038972911263754>",
+    "mario": "<a:mario:1584039072257806346>",
+    "eri": "<:eri:1584039132492210217>",
+    "xd": "<a:821_xd:1584039335219568852>",
+    "perro": "<:perro_galan:1584039394879471747>",
+    "gato": "<:Gato_XD30:1584039439406207137>",
+    "dance": "<a:EskMC_Dance:1584039503113363528>",
+    "payaso": "<:payaso:1584039627067752468>",
+    "worldbox": "<:worldbox:1584039700304363643>",
+    "clock": "<a:Clock_lyra:1584039827727458478>",
+    "food": "<:foodbox:1584039989711208591>",
+    "electro": "<:Electro_boost:1586748580306362549>",
+    "emoji42": "<:emoji_42:1587289156663382229>",
+    "emoji41": "<:emoji_41:1587289295759220828>",
+    "legacy_cherry": "<:latambox_cherrybox:1485977945452581015>",
+    "legacy_verified": "<:verificated:1496927874781941911>",
+    "legacy_bedrock": "<:bedrock:1582418415841185893>",
+    "legacy_aldeano": "<:aldeano:1467261515160879306>",
+}
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -55,14 +104,14 @@ DEFAULT_WORDS = [
 ]
 
 TICKET_CATEGORIES = [
-    ("soporte", "Soporte general", "Dudas, problemas o ayuda.", "<:emoji_39:1586654988162175048>", "Cuéntanos qué necesitas."),
-    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "<:verificated:1496927874781941911>", "Describe el error o la conducta e incluye pruebas."),
-    ("media", "Media", "Creadores, contenido y colaboraciones.", "<:tiktok:1559258663825309696>", "Incluye tus redes, estadísticas o propuesta."),
-    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "<:verificated:1496927874781941911>", "Explica el motivo de tu solicitud."),
-    ("tienda", "Tienda y compras", "Pagos, rangos y productos.", "<:latambox_cherrybox:1485977945452581015>", "Indica qué compraste y cuándo."),
-    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "<:verificated:1496927874781941911>", "Indica tu sanción y explica por qué solicitas revisarla."),
-    ("alianza", "Alianzas", "Propuestas de colaboración.", "<:bedrock:1582418415841185893>", "Presenta tu servidor o proyecto."),
-    ("otro", "Otro asunto", "Cualquier otra consulta.", "<:aldeano:1467261515160879306>", "Describe brevemente tu consulta."),
+    ("soporte", "Soporte general", "Dudas, problemas o ayuda.", "<:bienvenida:1583945463407845517>", "Cuéntanos qué necesitas."),
+    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "<:ban~1:1583947628243325080>", "Describe el error o la conducta e incluye pruebas."),
+    ("media", "Media", "Creadores, contenido y colaboraciones.", "<:media:1583947900705181726>", "Incluye tus redes, estadísticas o propuesta."),
+    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "<:ban~1:1583947628243325080>", "Explica el motivo de tu solicitud."),
+    ("tienda", "Tienda y compras", "Pagos, rangos y productos.", "<:tienda:1583945814970212422>", "Indica qué compraste y cuándo."),
+    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "<:ban~1:1583947628243325080>", "Indica tu sanción y explica por qué solicitas revisarla."),
+    ("alianza", "Alianzas", "Propuestas de colaboración.", "<:Bedrock:1583946330873790567>", "Presenta tu servidor o proyecto."),
+    ("otro", "Otro asunto", "Cualquier otra consulta.", "<:ojos:1583946276695973959>", "Describe brevemente tu consulta."),
 ]
 
 db: sqlite3.Connection | None = None
@@ -351,7 +400,7 @@ def get_ticket_categories(guild_id: int | None = None) -> dict[str, tuple[str, s
             categories[key] = (
                 custom.get("name", key.replace("-", " ").title()),
                 custom.get("description", "Solicitudes y consultas."),
-                custom.get("emoji", "<:aldeano:1467261515160879306>"),
+                custom.get("emoji", "<:ojos:1583946276695973959>"),
                 custom.get("question", "Describe tu solicitud."),
             )
     return categories
@@ -505,7 +554,7 @@ class TicketCategorySelect(discord.ui.Select):
             for key, (label, description, emoji, _question) in categories.items()
         ]
         if not options:
-            options = [discord.SelectOption(label="Soporte general", value="soporte", emoji="<:emoji_39:1586654988162175048>")]
+            options = [discord.SelectOption(label="Soporte general", value="soporte", emoji="<:bienvenida:1583945463407845517>")]
         super().__init__(
             placeholder="Selecciona el departamento que necesitas",
             min_values=1,
@@ -549,7 +598,7 @@ class TicketControlView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="<:emoji_39:1586654988162175048>", custom_id="wathermc:ticket-claim")
+    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="<:bienvenida:1583945463407845517>", custom_id="wathermc:ticket-claim")
     async def claim(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -567,7 +616,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message(f"Ticket reclamado por {interaction.user.mention}.")
         await send_log(interaction.guild, "Ticket reclamado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="<:bedrock:1582418415841185893>", custom_id="wathermc:ticket-release")
+    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="<:Bedrock:1583946330873790567>", custom_id="wathermc:ticket-release")
     async def release(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -585,7 +634,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message("Ticket liberado. Otro miembro del equipo puede reclamarlo.")
         await send_log(interaction.guild, "Ticket liberado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:verificated:1496927874781941911>", custom_id="wathermc:ticket-close")
+    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:ban~1:1583947628243325080>", custom_id="wathermc:ticket-close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -737,7 +786,7 @@ class GiveawayView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="<:latambox_cherrybox:1485977945452581015>", custom_id="wathermc:giveaway-enter")
+    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="<:tienda:1583945814970212422>", custom_id="wathermc:giveaway-enter")
     async def enter(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         giveaway = database().execute(
             "SELECT * FROM giveaways WHERE message_id=?", (interaction.message.id,)
@@ -783,11 +832,11 @@ class SuggestionView(discord.ui.View):
         card.set_field_at(0, name="Votos", value=f" {yes}  ·   {no}", inline=False) if card.fields else card.add_field(name="Votos", value=f" {yes}  ·   {no}", inline=False)
         await interaction.response.edit_message(embed=card, view=self)
 
-    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:verificated:1496927874781941911>", custom_id="wathermc:suggest-yes")
+    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:ban~1:1583947628243325080>", custom_id="wathermc:suggest-yes")
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, 1)
 
-    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="<:aldeano:1467261515160879306>", custom_id="wathermc:suggest-no")
+    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="<:ojos:1583946276695973959>", custom_id="wathermc:suggest-no")
     async def no(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, -1)
 
@@ -1697,9 +1746,10 @@ async def ticket_personalizar(
         current["description"] = descripcion[:100]
     if emoji is not None:
         clean_emoji = emoji.strip()
-        if not clean_emoji or "<" in clean_emoji or ">" in clean_emoji:
-            return await interaction.response.send_message("Usa un emoji Unicode normal, no una mención de emoji personalizado.", ephemeral=True)
-        current["emoji"] = clean_emoji[:8]
+        custom_match = re.fullmatch(r"<a?:[A-Za-z0-9_~]+:[0-9]{15,22}>", clean_emoji)
+        if not clean_emoji or (("<" in clean_emoji or ">" in clean_emoji) and not custom_match):
+            return await interaction.response.send_message("Indica un emoji Unicode o una mención válida de emoji personalizado de Discord.", ephemeral=True)
+        current["emoji"] = clean_emoji[:100]
     if pregunta is not None:
         current["question"] = pregunta[:45]
     if activada is not None:
@@ -2475,7 +2525,7 @@ async def tienda_panel(
     if not enlace.startswith(("https://", "http://")):
         return await deny(interaction, "Introduce un enlace válido que comience por https://.")
     card = embed(
-        "<:latambox_cherrybox:1485977945452581015> Tienda WatherMc",
+        "<:tienda:1583945814970212422> Tienda WatherMc",
         descripcion[:3500] + "\\n\\nSelecciona el botón para visitar la tienda.",
         guild_id=interaction.guild.id,
     )
