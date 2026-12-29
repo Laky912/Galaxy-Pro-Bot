@@ -313,8 +313,16 @@ async def send_log(
             color = discord.Color.green()
         else:
             color = PURPLE
+    icon = (
+        EMOJI["ban"] if any(word in lowered for word in ("baneado", "expulsado", "timeout", "sancion"))
+        else EMOJI["alerta"] if any(word in lowered for word in ("automod", "eliminado", "bloqueado", "error"))
+        else EMOJI["bienvenida"] if any(word in lowered for word in ("miembro", "unido", "salió", "entrada"))
+        else EMOJI["tienda"] if "tienda" in lowered or "compra" in lowered
+        else EMOJI["minecraft"] if "minecraft" in lowered
+        else EMOJI["ojos"]
+    )
     card = discord.Embed(
-        title=title[:256],
+        title=f"{icon} {title}"[:256],
         description=(description or "Sin detalles adicionales.")[:3800],
         color=color,
         timestamp=datetime.now(timezone.utc),
@@ -1233,7 +1241,7 @@ async def setup_logs(interaction: discord.Interaction, canal: discord.TextChanne
     set_setting(interaction.guild.id, "logs_channel_id", canal.id)
     guild = interaction.guild
     preview = discord.Embed(
-        title="Sistema de registros activado",
+        title=f"{EMOJI['avisos']} Sistema de registros activado",
         description=(
             "Este canal recibirá los eventos importantes del servidor con un formato uniforme.\n\n"
             "**Eventos registrados**\n"
@@ -1485,26 +1493,31 @@ async def config_lista(interaction: discord.Interaction) -> None:
 
 CONFIG_GROUPS = {
     "tickets": {
+        "emoji": EMOJI["ojos"],
         "label": "Tickets",
         "description": "Panel, categorías, roles y transcripciones.",
         "keys": ["rol_staff", "mencionar_staff_tickets", "prefijo_ticket", "pie_panel_tickets", "categoria_tickets", "canal_panel_tickets", "canal_transcripciones", "canal_valoraciones", "titulo_panel_tickets", "descripcion_panel_tickets", "campo_nick_ticket", "max_tickets_abiertos", "color_paneles"],
     },
     "bienvenidas": {
+        "emoji": EMOJI["bienvenida"],
         "label": "Bienvenidas y despedidas",
         "description": "Canales y mensajes automáticos.",
         "keys": ["canal_bienvenidas", "texto_bienvenida", "canal_despedidas", "texto_despedida"],
     },
     "seguridad": {
+        "emoji": EMOJI["alerta"],
         "label": "Seguridad y AutoMod",
         "description": "Filtros, enlaces e invitaciones.",
         "keys": ["canal_automod", "automod_activado", "filtrar_palabras", "bloquear_invitaciones", "bloquear_enlaces"],
     },
     "comunidad": {
+        "emoji": EMOJI["discord"],
         "label": "Comunidad",
         "description": "Invitaciones, niveles, sugerencias y encuestas.",
         "keys": ["canal_sugerencias", "invitaciones_activadas", "niveles_activados"],
     },
     "general": {
+        "emoji": EMOJI["horario"],
         "label": "General",
         "description": "Registros y apariencia.",
         "keys": ["canal_logs", "color_embeds"],
@@ -1654,7 +1667,7 @@ class ConfigSettingSelect(discord.ui.Select):
 class ConfigCategorySelect(discord.ui.Select):
     def __init__(self):
         options = [
-            discord.SelectOption(label=data["label"], value=key, description=data["description"])
+            discord.SelectOption(label=data["label"], value=key, description=data["description"], emoji=data.get("emoji"))
             for key, data in CONFIG_GROUPS.items()
         ]
         super().__init__(placeholder="Selecciona una sección…", min_values=1, max_values=1, options=options)
@@ -1663,7 +1676,7 @@ class ConfigCategorySelect(discord.ui.Select):
         category = self.values[0]
         await interaction.response.edit_message(
             embed=embed(
-                f"WatherMc | {CONFIG_GROUPS[category]['label']}",
+                f"{CONFIG_GROUPS[category].get('emoji', '')} WatherMc | {CONFIG_GROUPS[category]['label']}",
                 "Selecciona el ajuste que quieres modificar. Se abrirá un formulario y el cambio se guardará en este servidor.",
                 guild_id=interaction.guild.id,
             ),
