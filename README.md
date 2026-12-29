@@ -1,85 +1,59 @@
-# Galaxy Pro Bot
+# WatherMc
 
-Bot multipropósito para Discord. La configuración se administra desde Discord mediante comandos. El bot utiliza `discord.py` y SQLite; no necesita un dashboard para funcionar.
+Bot de Discord para administrar y conectar una comunidad de Minecraft. Proyecto basado en Python, discord.py y SQLite.
 
-## Sistemas
+## Módulos activos
 
-- **Moderación:** advertencias, historial, timeout, expulsiones, baneos, lista de baneos, limpieza selectiva, bloqueo, modo lento, gestión de apodos y roles, y moderación de canales de voz.
-- **AutoMod:** filtros configurables de palabras, invitaciones y enlaces.
-- **Tickets:** panel por departamentos, formularios, personalización, transcripciones, valoraciones y herramientas de Staff.
-- **Comunidad:** bienvenidas, despedidas, boosts, invitaciones, sugerencias, encuestas, sorteos, drops e informes privados al Staff.
-- **Economía:** cartera, banco, transferencias, recompensas diarias/semanales/mensuales, intereses, tienda, inventario, venta e intercambio de objetos, cofres y ajustes por servidor.
-- **Profesiones:** 10 trabajos, sueldos por profesión, experiencia, niveles y ascensos.
-- **Actividades:** pesca, minería y caza con herramientas que mejoran las recompensas.
-- **Minijuegos:** cara o cruz, slots, dados, piedra-papel-tijera, ruleta, adivina el número, trivia, carreras y blackjack interactivo.
-- **Utilidades:** latencia, estado del bot, contador de miembros, avatares e información de canales y roles; recordatorios persistentes por mensaje directo.
-- **Administración:** ajustes independientes por servidor y gestión del saldo con permisos.
+- Moderación: advertencias, timeout, expulsiones, baneos, limpieza, bloqueos, modo lento y gestión de roles.
+- Tickets: soporte, reportes, apelaciones, tienda/compras, contacto con Staff, transcripciones, valoraciones, reclamar, transferir y prioridad.
+- AutoMod: filtros configurables y protección básica.
+- Sorteos: creación, participación y selección de ganadores.
+- Niveles: experiencia y niveles de actividad de Discord.
+- Comunidad: sugerencias, encuestas, anuncios, bienvenidas y despedidas.
+- Logs: acciones de moderación y eventos de Discord.
+- Tienda: atención de compras y rangos mediante tickets; sin economía virtual.
+- Minecraft Bridge: plugin opcional para Paper/Spigot que envía eventos del servidor a Discord.
 
-## Comandos principales
+## Eliminado
 
-Consulta `/ayuda` dentro de Discord para ver el listado completo.
+Economía virtual, monedas, trabajos, minijuegos de apuestas, rankings de jugadores, rankings económicos, boosters y postulaciones.
 
-### Economía y profesiones
+## Instalación del bot
 
-- `/balance`, `/perfil-economia`, `/historial-economia`, `/topcoins`
-- `/daily`, `/weekly`, `/monthly`, `/interes`
-- `/work`, `/trabajos`, `/elegir-trabajo`, `/ascenso`
-- `/pay`, `/deposit`, `/withdraw`, `/beg`, `/crime`, `/rob`
-- `/shop`, `/buy`, `/inventory`, `/vender`, `/abrir-cofre`, `/usar-pocion`, `/regalar-item`
-- `/pescar`, `/minar`, `/cazar`
-
-### Minijuegos
-
-- `/coinflip`, `/slots`, `/dice`, `/rps`
-- `/ruleta`, `/adivina`, `/trivia`, `/carrera`, `/blackjack`
-
-### Configuración económica
-
-- `/economia-ajustes`: recompensa diaria, espera de trabajo, apuesta máxima y activación de módulos.
-- `/monedas-admin`: añadir, retirar o fijar el saldo de cartera o banco.
-
-Los comandos de administración económica requieren el permiso **Gestionar servidor**. Las apuestas tienen un límite configurable por servidor y las actividades utilizan tiempos de espera para reducir el abuso.
-
-## Instalación y hosting
-
-Requiere Python 3.10 o superior.
-
-Instalación:
+Requiere Python 3.10+.
 
 ```bash
 pip install -r requirements.txt
-```
-
-Arranque:
-
-```bash
 python bot.py
 ```
 
-## Variables necesarias
+Configura `.env` a partir de `.env.example`:
 
-- `DISCORD_TOKEN`: token privado del bot.
-- `BOT_PREFIX`: prefijo opcional para comandos clásicos; por defecto `!`.
-- `SYNC_GUILD_ID`: ID opcional del servidor para sincronizar comandos de prueba.
-- `DATABASE_PATH`: ruta de SQLite persistente.
+```env
+DISCORD_TOKEN=PEGA_AQUI_EL_TOKEN
+BOT_PREFIX=!
+DATABASE_PATH=data/wathermc.sqlite3
+SYNC_GUILD_ID=
+```
 
-Mantén `DATABASE_PATH` en almacenamiento persistente para conservar ajustes, tickets, niveles, cuentas, trabajos, inventario e historial económico entre reinicios.
+No publiques el token ni subas `.env` al repositorio.
 
-## Base de datos
+## Plugin Minecraft
 
-Galaxy Pro crea automáticamente sus tablas SQLite y aplica las nuevas tablas de economía al iniciar. Las cuentas y configuraciones están aisladas por servidor. No borres el archivo SQLite al actualizar el bot.
+El proyecto opcional `minecraft-plugin/` está preparado para Paper/Spigot 1.20.4+ y Java 17.
 
+```bash
+cd minecraft-plugin
+mvn package
+```
 
-## Moderación avanzada y utilidades
+Copia `target/WatherMcBridge-1.0.0.jar` a la carpeta `plugins` del servidor y reinícialo. Configura `plugins/WatherMcBridge/config.yml` con un webhook privado del canal de registros.
 
-- **/slowmode:** configura o desactiva el modo lento de un canal.
-- **/nick:** cambia o restablece el apodo de un miembro.
-- **/role-add** y **/role-remove:** asigna o retira roles respetando la jerarquía de Discord.
-- **/purge-user**, **/purge-bots** y **/purge-links:** limpia mensajes por filtro.
-- **/unban-list:** consulta cuentas baneadas.
-- **/voice-move** y **/voice-disconnect:** gestiona conexiones de voz con permisos.
-- **/reportar:** envía un informe al canal de registros configurado.
-- **/ping**, **/botinfo**, **/membercount**, **/avatar**, **/canalinfo** y **/roleinfo:** utilidades e información del servidor.
-- **/recordatorio**, **/mis-recordatorios** y **/cancelar-recordatorio:** programa recordatorios privados que sobreviven a reinicios.
+El plugin publica eventos de inicio/parada, entradas, salidas, chat y muertes. El webhook solo envía mensajes al canal configurado; no permite ejecutar comandos ni acceder a la consola.
 
-Las acciones administrativas requieren permisos nativos de Discord. Los cambios de apodos y roles comprueban además la jerarquía del moderador y del bot.
+## Seguridad
+
+- Mantén privado el token de Discord y la URL del webhook.
+- No expongas RCON a Internet.
+- Configura permisos y jerarquía de roles del bot.
+- Usa un canal privado para los registros administrativos.
