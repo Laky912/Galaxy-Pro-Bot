@@ -523,7 +523,7 @@ class TicketControlView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="<:emoji_39:1586654988162175048>", custom_id="galaxypro:ticket-claim")
+    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="<:emoji_39:1586654988162175048>", custom_id="wathermc:ticket-claim")
     async def claim(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -541,7 +541,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message(f"Ticket reclamado por {interaction.user.mention}.")
         await send_log(interaction.guild, "Ticket reclamado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="<:bedrock:1582418415841185893>", custom_id="galaxypro:ticket-release")
+    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="<:bedrock:1582418415841185893>", custom_id="wathermc:ticket-release")
     async def release(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -559,7 +559,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message("Ticket liberado. Otro miembro del equipo puede reclamarlo.")
         await send_log(interaction.guild, "Ticket liberado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:verificated:1496927874781941911>", custom_id="galaxypro:ticket-close")
+    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:verificated:1496927874781941911>", custom_id="wathermc:ticket-close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -642,26 +642,26 @@ class TicketRatingView(discord.ui.View):
             destination = guild.get_channel(int(destination_id)) if destination_id else None
             if isinstance(destination, discord.TextChannel):
                 await destination.send(
-                    embed=embed("Nueva valoración", f"**Ticket:** {row['ticket_name']}\n**Usuario:** <@{row['user_id']}>\n**Calificación:** {'⭐' * score} ({score}/5)", guild_id=guild.id)
+                    embed=embed("Nueva valoración", f"**Ticket:** {row['ticket_name']}\n**Usuario:** <@{row['user_id']}>\n**Calificación:** {'' * score} ({score}/5)", guild_id=guild.id)
                 )
 
-    @discord.ui.button(label="1", style=discord.ButtonStyle.secondary, custom_id="galaxypro:rate:1")
+    @discord.ui.button(label="1", style=discord.ButtonStyle.secondary, custom_id="wathermc:rate:1")
     async def one(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.rate(interaction, 1)
 
-    @discord.ui.button(label="2", style=discord.ButtonStyle.secondary, custom_id="galaxypro:rate:2")
+    @discord.ui.button(label="2", style=discord.ButtonStyle.secondary, custom_id="wathermc:rate:2")
     async def two(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.rate(interaction, 2)
 
-    @discord.ui.button(label="3", style=discord.ButtonStyle.secondary, custom_id="galaxypro:rate:3")
+    @discord.ui.button(label="3", style=discord.ButtonStyle.secondary, custom_id="wathermc:rate:3")
     async def three(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.rate(interaction, 3)
 
-    @discord.ui.button(label="4", style=discord.ButtonStyle.primary, custom_id="galaxypro:rate:4")
+    @discord.ui.button(label="4", style=discord.ButtonStyle.primary, custom_id="wathermc:rate:4")
     async def four(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.rate(interaction, 4)
 
-    @discord.ui.button(label="5", style=discord.ButtonStyle.success, custom_id="galaxypro:rate:5")
+    @discord.ui.button(label="5", style=discord.ButtonStyle.success, custom_id="wathermc:rate:5")
     async def five(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.rate(interaction, 5)
 
@@ -694,15 +694,15 @@ class TicketRequestView(discord.ui.View):
         )
         if channel:
             await channel.send(
-                f"{'✅' if approved else '❌'} <@{row['target_user_id']}>, tu solicitud ha sido "
+                f"{'' if approved else ''} <@{row['target_user_id']}>, tu solicitud ha sido "
                 f"{'aceptada' if approved else 'rechazada'} por {interaction.user.mention}."
             )
 
-    @discord.ui.button(label="Permitir hablar", style=discord.ButtonStyle.success, emoji="✅", custom_id="galaxypro:request-approve")
+    @discord.ui.button(label="Permitir hablar", style=discord.ButtonStyle.success, emoji="", custom_id="wathermc:request-approve")
     async def approve(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.resolve(interaction, True)
 
-    @discord.ui.button(label="Rechazar", style=discord.ButtonStyle.danger, emoji="❌", custom_id="galaxypro:request-reject")
+    @discord.ui.button(label="Rechazar", style=discord.ButtonStyle.danger, emoji="", custom_id="wathermc:request-reject")
     async def reject(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.resolve(interaction, False)
 
@@ -711,7 +711,7 @@ class GiveawayView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="<:latambox_cherrybox:1485977945452581015>", custom_id="galaxypro:giveaway-enter")
+    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="<:latambox_cherrybox:1485977945452581015>", custom_id="wathermc:giveaway-enter")
     async def enter(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         giveaway = database().execute(
             "SELECT * FROM giveaways WHERE message_id=?", (interaction.message.id,)
@@ -754,14 +754,14 @@ class SuggestionView(discord.ui.View):
             (interaction.message.id,),
         ).fetchone()[0]
         card = interaction.message.embeds[0] if interaction.message.embeds else embed("Sugerencia", guild_id=interaction.guild.id)
-        card.set_field_at(0, name="Votos", value=f"👍 {yes}  ·  👎 {no}", inline=False) if card.fields else card.add_field(name="Votos", value=f"👍 {yes}  ·  👎 {no}", inline=False)
+        card.set_field_at(0, name="Votos", value=f" {yes}  ·   {no}", inline=False) if card.fields else card.add_field(name="Votos", value=f" {yes}  ·   {no}", inline=False)
         await interaction.response.edit_message(embed=card, view=self)
 
-    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:verificated:1496927874781941911>", custom_id="galaxypro:suggest-yes")
+    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:verificated:1496927874781941911>", custom_id="wathermc:suggest-yes")
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, 1)
 
-    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="<:aldeano:1467261515160879306>", custom_id="galaxypro:suggest-no")
+    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="<:aldeano:1467261515160879306>", custom_id="wathermc:suggest-no")
     async def no(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, -1)
 
@@ -806,7 +806,7 @@ xp_cooldowns: dict[tuple[int, int], float] = {}
 
 @bot.event
 async def on_ready() -> None:
-    log.info("Galaxy Pro conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
+    log.info("WatherMc conectado como %s (%s)", bot.user, bot.user.id if bot.user else "?")
     if not giveaway_checker.is_running():
         giveaway_checker.start()
     if not reminder_checker.is_running():
@@ -858,13 +858,13 @@ async def on_member_join(member: discord.Member) -> None:
         card.add_field(name="Cuenta creada", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
         if used_invite and used_invite.inviter:
             card.add_field(name="Invitado por", value=used_invite.inviter.mention, inline=True)
-        card.set_footer(text=f"ID: {member.id} · Galaxy Pro")
+        card.set_footer(text=f"ID: {member.id} · WatherMc")
         await welcome_channel.send(embed=card)
     role_id = get_setting(guild.id, "autorole_id")
     role = guild.get_role(int(role_id)) if role_id else None
     if role and role < guild.me.top_role:
         try:
-            await member.add_roles(role, reason="Autorol de Galaxy Pro")
+            await member.add_roles(role, reason="Autorol de WatherMc")
         except discord.Forbidden:
             log.warning("No se pudo asignar el autorol en %s", guild.name)
     details = f"**Miembro:** {member.mention} ({member.id})"
@@ -887,7 +887,7 @@ async def on_member_remove(member: discord.Member) -> None:
         card.add_field(name="Cuenta creada", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
         if member.joined_at:
             card.add_field(name="Se unió", value=f"<t:{int(member.joined_at.timestamp())}:R>", inline=True)
-        card.set_footer(text=f"ID: {member.id} · Galaxy Pro")
+        card.set_footer(text=f"ID: {member.id} · WatherMc")
         await channel.send(embed=card)
     await send_log(member.guild, "Miembro salió", f"**Usuario:** {member} ({member.id})")
 
@@ -947,7 +947,7 @@ async def on_message(message: discord.Message) -> None:
                         database().commit()
                     if count >= 2:
                         try:
-                            await member.timeout(timedelta(minutes=5), reason="Reincidencia en AutoMod de Galaxy Pro")
+                            await member.timeout(timedelta(minutes=5), reason="Reincidencia en AutoMod de WatherMc")
                             database().execute(
                                 "DELETE FROM warnings WHERE guild_id=? AND user_id=?",
                                 (message.guild.id, member.id),
@@ -1009,7 +1009,7 @@ async def on_guild_remove(guild: discord.Guild) -> None:
 # CONFIGURACIÓN: /setup ...
 # ---------------------------------------------------------------------------
 
-setup_group = app_commands.Group(name="setup", description="Configura los sistemas de Galaxy Pro")
+setup_group = app_commands.Group(name="setup", description="Configura los sistemas de WatherMc")
 
 
 @setup_group.command(name="tickets", description="Configura categoría, rol de Staff y canales de tickets.")
@@ -1032,7 +1032,7 @@ async def setup_tickets(
             categoria = discord.utils.get(guild.categories, name="Tickets")
         if categoria is None:
             try:
-                categoria = await guild.create_category("Tickets", reason="Configuración de Galaxy Pro")
+                categoria = await guild.create_category("Tickets", reason="Configuración de WatherMc")
             except discord.Forbidden:
                 return await interaction.followup.send("No puedo crear la categoría. Necesito Gestionar canales.", ephemeral=True)
     if rol_staff is None:
@@ -1174,7 +1174,7 @@ CONFIG_OPTIONS = {
 }
 
 
-@bot.tree.command(name="configurar", description="Cambia los ajustes de Galaxy Pro desde Discord.")
+@bot.tree.command(name="configurar", description="Cambia los ajustes de WatherMc desde Discord.")
 @app_commands.describe(
     clave="Clave del ajuste (consulta /config-lista)",
     valor="Mención, ID, texto, true/false, número o color hexadecimal",
@@ -1244,7 +1244,7 @@ async def configurar(interaction: discord.Interaction, clave: str, valor: str) -
         if isinstance(channel, discord.TextChannel) and message_id:
             try:
                 message = await channel.fetch_message(int(message_id))
-                title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | Galaxy Pro")
+                title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | WatherMc")
                 description = get_setting(interaction.guild.id, "ticket_panel_description", "Selecciona un departamento.")
                 chosen_color = get_setting(interaction.guild.id, "embed_color", "#8B5CF6")
                 card = embed(title, description, discord.Color(int(chosen_color.lstrip("#"), 16)))
@@ -1253,7 +1253,7 @@ async def configurar(interaction: discord.Interaction, clave: str, valor: str) -
                     value="\n".join(f"{emoji} **{label}** — {desc}" for label, desc, emoji, _q in get_ticket_categories(interaction.guild.id).values()) or "No hay categorías activas. Activa alguna con /ticket-personalizar.",
                     inline=False,
                 )
-                card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "Galaxy Pro | Centro de soporte")[:2048])
+                card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "WatherMc | Centro de soporte")[:2048])
                 await message.edit(embed=card, view=TicketPanelView(interaction.guild.id))
             except (discord.HTTPException, ValueError):
                 pass
@@ -1261,7 +1261,7 @@ async def configurar(interaction: discord.Interaction, clave: str, valor: str) -
     await interaction.response.send_message(f"Configuración guardada: {key} → {display_value}", ephemeral=True)
 
 
-@bot.tree.command(name="config-lista", description="Muestra la configuración actual de Galaxy Pro.")
+@bot.tree.command(name="config-lista", description="Muestra la configuración actual de WatherMc.")
 async def config_lista(interaction: discord.Interaction) -> None:
     if not await staff_only(interaction):
         return
@@ -1275,7 +1275,6 @@ async def config_lista(interaction: discord.Interaction) -> None:
         ("Valoraciones", "ratings_channel_id"),
         ("Bienvenidas", "welcome_channel_id"),
         ("Despedidas", "goodbye_channel_id"),
-        ("Boosts", "boost_channel_id"),
         ("Logs", "logs_channel_id"),
         ("Sugerencias", "suggestions_channel_id"),
         ("Avisos AutoMod", "automod_channel_id"),
@@ -1294,8 +1293,6 @@ async def config_lista(interaction: discord.Interaction) -> None:
         f"**AutoMod:** {'Activado' if get_setting(guild_id, 'automod_enabled', False) else 'Desactivado'}",
         f"**Invitaciones:** {'Activadas' if get_setting(guild_id, 'invites_enabled', True) else 'Desactivadas'}",
         f"**Niveles:** {'Activados' if get_setting(guild_id, 'levels_enabled', False) else 'Desactivados'}",
-        f"**Economía:** {'Activada' if get_setting(guild_id, 'economy_enabled', True) else 'Desactivada'}",
-        f"**Minijuegos:** {'Activados' if get_setting(guild_id, 'games_enabled', True) else 'Desactivados'}",
         f"**Palabras AutoMod:** {'Activadas' if get_setting(guild_id, 'automod_words_enabled', False) else 'Desactivadas'}",
         f"**Bloqueo de invitaciones:** {'Activado' if get_setting(guild_id, 'automod_invites', False) else 'Desactivado'}",
         f"**Bloqueo de enlaces:** {'Activado' if get_setting(guild_id, 'automod_links', False) else 'Desactivado'}",
@@ -1303,9 +1300,9 @@ async def config_lista(interaction: discord.Interaction) -> None:
         f"**Color de paneles:** {get_setting(guild_id, 'embed_color', '#8B5CF6')}",
         f"**Mención de Staff en tickets:** {'Activada' if get_setting(guild_id, 'ticket_ping_staff', True) else 'Desactivada'}",
         f"**Prefijo de canales de ticket:** {get_setting(guild_id, 'ticket_channel_prefix', 'ticket')}",
-        f"**Pie del panel:** {get_setting(guild_id, 'ticket_panel_footer', 'Galaxy Pro | Centro de soporte')}",
+        f"**Pie del panel:** {get_setting(guild_id, 'ticket_panel_footer', 'WatherMc | Centro de soporte')}",
     ])
-    await interaction.response.send_message(embed=embed("Galaxy Pro | Configuración", "\n".join(lines), guild_id=guild_id), ephemeral=True)
+    await interaction.response.send_message(embed=embed("WatherMc | Configuración", "\n".join(lines), guild_id=guild_id), ephemeral=True)
 
 
 
@@ -1350,8 +1347,6 @@ CONFIG_LABELS = {
     "texto_bienvenida": "Mensaje de bienvenida",
     "canal_despedidas": "Canal de despedidas",
     "texto_despedida": "Mensaje de despedida",
-    "canal_boost": "Canal de boosts",
-    "texto_boost": "Mensaje de boost",
     "canal_logs": "Canal de registros",
     "canal_sugerencias": "Canal de sugerencias",
     "canal_automod": "Canal de avisos AutoMod",
@@ -1367,8 +1362,6 @@ CONFIG_LABELS = {
     "max_tickets_abiertos": "Máximo de tickets abiertos",
     "color_embeds": "Color de embeds",
     "color_paneles": "Color del panel",
-    "economia_activada": "Sistema de economía",
-    "minijuegos_activados": "Minijuegos",
 }
 
 def config_current_value(guild: discord.Guild, key: str) -> str:
@@ -1493,7 +1486,7 @@ class ConfigCategorySelect(discord.ui.Select):
         category = self.values[0]
         await interaction.response.edit_message(
             embed=embed(
-                f"Galaxy Pro | {CONFIG_GROUPS[category]['label']}",
+                f"WatherMc | {CONFIG_GROUPS[category]['label']}",
                 "Selecciona el ajuste que quieres modificar. Se abrirá un formulario y el cambio se guardará en este servidor.",
                 guild_id=interaction.guild.id,
             ),
@@ -1502,12 +1495,12 @@ class ConfigCategorySelect(discord.ui.Select):
 
 class ConfigBackButton(discord.ui.Button):
     def __init__(self):
-        super().__init__(label="Volver a secciones", style=discord.ButtonStyle.secondary, emoji="↩️")
+        super().__init__(label="Volver a secciones", style=discord.ButtonStyle.secondary, emoji="")
 
     async def callback(self, interaction: discord.Interaction) -> None:
         await interaction.response.edit_message(
             embed=embed(
-                "Galaxy Pro | Personalización",
+                "WatherMc | Personalización",
                 "Elige qué parte del bot quieres configurar. Todos los ajustes se guardan por servidor.",
                 guild_id=interaction.guild.id,
             ),
@@ -1527,13 +1520,13 @@ class ConfigSettingsView(discord.ui.View):
         self.add_item(ConfigSettingSelect(category, guild))
         self.add_item(ConfigBackButton())
 
-@bot.tree.command(name="personalizar", description="Abre el panel interactivo para configurar Galaxy Pro.")
+@bot.tree.command(name="personalizar", description="Abre el panel interactivo para configurar WatherMc.")
 async def personalizar(interaction: discord.Interaction) -> None:
     if not await staff_only(interaction):
         return
     await interaction.response.send_message(
         embed=embed(
-            "Galaxy Pro | Panel de personalización",
+            "WatherMc | Panel de personalización",
             "Configura todos los sistemas desde este panel.\n\n"
             "Selecciona una sección y después el ajuste que quieras cambiar. "
             "Se abrirá un formulario para guardar el nuevo valor. Los cambios son independientes en cada servidor.",
@@ -1549,7 +1542,7 @@ async def personalizar(interaction: discord.Interaction) -> None:
     categoria="Clave del departamento, por ejemplo soporte, reporte o colaboraciones",
     nombre="Nombre que aparecerá en el panel",
     descripcion="Descripción que verá el usuario",
-    emoji="Emoji Unicode para el panel, por ejemplo 🎫 o 🛒",
+    emoji="Emoji Unicode para el panel, por ejemplo  o ",
     pregunta="Pregunta principal que aparecerá en el formulario",
     activada="Indica si esta categoría aparecerá en el panel",
 )
@@ -1593,7 +1586,7 @@ async def ticket_personalizar(
     if isinstance(channel, discord.TextChannel) and message_id:
         try:
             message = await channel.fetch_message(int(message_id))
-            title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | Galaxy Pro")
+            title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | WatherMc")
             description = get_setting(interaction.guild.id, "ticket_panel_description", "Selecciona un departamento.")
             chosen_color = get_setting(interaction.guild.id, "embed_color", "#8B5CF6")
             card = embed(title, description, discord.Color(int(chosen_color.lstrip("#"), 16)))
@@ -1632,7 +1625,7 @@ async def ticket_categoria(
     clave: str,
     nombre: str = None,
     descripcion: str = None,
-    emoji: str = "📁",
+    emoji: str = "",
     pregunta: str = "Describe tu solicitud.",
 ) -> None:
     if not await staff_only(interaction):
@@ -1679,7 +1672,7 @@ async def ticket_categoria(
     if isinstance(channel, discord.TextChannel) and message_id:
         try:
             message = await channel.fetch_message(int(message_id))
-            title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | Galaxy Pro")
+            title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | WatherMc")
             description = get_setting(interaction.guild.id, "ticket_panel_description", "Selecciona un departamento.")
             chosen_color = get_setting(interaction.guild.id, "embed_color", "#8B5CF6")
             card = embed(title, description, discord.Color(int(chosen_color.lstrip("#"), 16)))
@@ -1692,7 +1685,7 @@ async def ticket_categoria(
                 ) or "No hay categorías activas.",
                 inline=False,
             )
-            card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "Galaxy Pro | Centro de soporte")[:2048])
+            card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "WatherMc | Centro de soporte")[:2048])
             await message.edit(embed=card, view=TicketPanelView(interaction.guild.id))
         except (discord.HTTPException, ValueError):
             pass
@@ -1706,7 +1699,7 @@ async def ticket_panel(interaction: discord.Interaction, canal: discord.TextChan
     if not await staff_only(interaction):
         return
     target = canal or interaction.channel
-    title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | Galaxy Pro")
+    title = get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | WatherMc")
     description = get_setting(
         interaction.guild.id,
         "ticket_panel_description",
@@ -1719,7 +1712,7 @@ async def ticket_panel(interaction: discord.Interaction, canal: discord.TextChan
         value="\n".join(f"{emoji} **{label}** — {desc}" for label, desc, emoji, _q in get_ticket_categories(interaction.guild.id).values()) or "No hay categorías activas. Activa alguna con /ticket-personalizar.",
         inline=False,
     )
-    card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "Galaxy Pro | Centro de soporte")[:2048])
+    card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "WatherMc | Centro de soporte")[:2048])
     try:
         message = await target.send(embed=card, view=TicketPanelView(interaction.guild.id))
     except discord.Forbidden:
@@ -1747,14 +1740,14 @@ async def ticket_edit(interaction: discord.Interaction, titulo: str = None, desc
             message = await channel.fetch_message(int(message_id))
             chosen_color = get_setting(interaction.guild.id, "embed_color", "#8B5CF6")
             card = embed(
-                get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | Galaxy Pro"),
+                get_setting(interaction.guild.id, "ticket_panel_title", "Centro de soporte | WatherMc"),
                 get_setting(interaction.guild.id, "ticket_panel_description", "Selecciona un departamento."),
                 discord.Color(int(chosen_color.lstrip("#"), 16)),
             )
             card.add_field(name="Departamentos disponibles", value="\n".join(
                 f"{emoji} **{label}** — {desc}" for label, desc, emoji, _q in get_ticket_categories(interaction.guild.id).values()
             ), inline=False)
-            card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "Galaxy Pro | Centro de soporte")[:2048])
+            card.set_footer(text=get_setting(interaction.guild.id, "ticket_panel_footer", "WatherMc | Centro de soporte")[:2048])
             await message.edit(embed=card, view=TicketPanelView(interaction.guild.id))
             return await interaction.response.send_message("Panel actualizado.", ephemeral=True)
         except discord.HTTPException:
@@ -1781,7 +1774,7 @@ async def ticket_test(interaction: discord.Interaction) -> None:
         ("Insertar enlaces", bool(perms and perms.embed_links)),
         ("Adjuntar archivos", bool(perms and perms.attach_files)),
     ]
-    card = embed("Diagnóstico de tickets", "\n".join(("✅ " if ok else "❌ ") + name for name, ok in checks), discord.Color.green() if all(ok for _, ok in checks) else discord.Color.orange())
+    card = embed("Diagnóstico de tickets", "\n".join((" " if ok else " ") + name for name, ok in checks), discord.Color.green() if all(ok for _, ok in checks) else discord.Color.orange())
     await interaction.response.send_message(embed=card, ephemeral=True)
 
 
@@ -1875,7 +1868,7 @@ async def ticket_prioridad(interaction: discord.Interaction, prioridad: app_comm
         clean_name = f"{prioridad.value}-{clean_name}"[:95]
     try:
         await channel.edit(name=clean_name, reason=f"Prioridad cambiada por {interaction.user}")
-        await channel.edit(topic=f"Galaxy Pro ticket | owner={row['user_id']} | type={row['category']} | priority={prioridad.value}")
+        await channel.edit(topic=f"WatherMc ticket | owner={row['user_id']} | type={row['category']} | priority={prioridad.value}")
     except discord.Forbidden:
         return await interaction.response.send_message("Guardé la prioridad, pero necesito Gestionar canales para actualizar el nombre.", ephemeral=True)
     note = f"\n**Motivo:** {discord.utils.escape_markdown(motivo[:500])}" if motivo else ""
@@ -2037,7 +2030,7 @@ async def lock(interaction: discord.Interaction, motivo: str = "Canal cerrado te
             overwrite.create_public_threads = False
             overwrite.create_private_threads = False
             await interaction.channel.set_permissions(
-                role, overwrite=overwrite, reason=f"Galaxy Pro: {motivo}"[:500]
+                role, overwrite=overwrite, reason=f"WatherMc: {motivo}"[:500]
             )
     except discord.Forbidden:
         return await interaction.followup.send(
@@ -2051,7 +2044,7 @@ async def lock(interaction: discord.Interaction, motivo: str = "Canal cerrado te
         )
 
     await interaction.followup.send(
-        f"🔒 **Canal bloqueado** por {interaction.user.mention}.\n"
+        f" **Canal bloqueado** por {interaction.user.mention}.\n"
         f"**Motivo:** {discord.utils.escape_markdown(motivo)}\n"
         f"Se restringieron los mensajes y la creación de hilos para @everyone y los roles configurados ({len(roles_to_lock)} roles).\n"
         "Los administradores de Discord siguen pudiendo escribir por diseño."
@@ -2081,7 +2074,7 @@ async def unlock(interaction: discord.Interaction) -> None:
             overwrite.create_public_threads = None
             overwrite.create_private_threads = None
             await interaction.channel.set_permissions(
-                role, overwrite=overwrite, reason="Galaxy Pro: canal desbloqueado"
+                role, overwrite=overwrite, reason="WatherMc: canal desbloqueado"
             )
     except discord.Forbidden:
         return await interaction.followup.send(
@@ -2094,7 +2087,7 @@ async def unlock(interaction: discord.Interaction) -> None:
             ephemeral=True,
         )
 
-    await interaction.followup.send("🔓 **Canal desbloqueado.** Se restauró la herencia de permisos para @everyone y los roles del servidor.")
+    await interaction.followup.send(" **Canal desbloqueado.** Se restauró la herencia de permisos para @everyone y los roles del servidor.")
 
 
 @bot.tree.command(name="automod-palabras", description="Consulta, añade o elimina términos del filtro.")
@@ -2141,7 +2134,7 @@ async def sugerencia(interaction: discord.Interaction, idea: str) -> None:
     destination_id = get_setting(interaction.guild.id, "suggestions_channel_id")
     destination = interaction.guild.get_channel(int(destination_id)) if destination_id else interaction.channel
     card = embed("Nueva sugerencia", f"**Propuesta de:** {interaction.user.mention}\n\n{idea[:3000]}", guild_id=interaction.guild.id)
-    card.add_field(name="Votos", value="👍 0  ·  👎 0", inline=False)
+    card.add_field(name="Votos", value=" 0  ·   0", inline=False)
     message = await destination.send(embed=card, view=SuggestionView())
     database().execute(
         "INSERT INTO suggestions(message_id,guild_id,user_id,text) VALUES(?,?,?,?)",
@@ -2159,7 +2152,7 @@ async def encuesta(interaction: discord.Interaction, pregunta: str, opciones: st
     choices = [item.strip() for item in opciones.split("|") if item.strip()][:5]
     if len(choices) < 2:
         return await interaction.response.send_message("Necesitas al menos dos opciones separadas por |.", ephemeral=True)
-    number_emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"]
+    number_emojis = ["1⃣", "2⃣", "3⃣", "4⃣", "5⃣"]
     card = embed("Encuesta | " + pregunta, "\n".join(f"{number_emojis[index]} {choice}" for index, choice in enumerate(choices)), guild_id=interaction.guild.id)
     message = await interaction.channel.send(embed=card)
     for emoji in number_emojis[:len(choices)]:
@@ -2181,7 +2174,7 @@ async def sorteo(
     destination = canal or interaction.channel
     ends_at = int(time.time()) + duracion_minutos * 60
     card = embed(
-        "🎉 Sorteo | " + premio,
+        " Sorteo | " + premio,
         f"**Premio:** {premio}\n**Ganadores:** {ganadores}\n"
         f"**Termina:** <t:{ends_at}:R>\n\nPulsa el botón para participar.",
     )
@@ -2249,7 +2242,7 @@ async def reminder_checker() -> None:
     for row in due:
         try:
             user = bot.get_user(int(row["user_id"])) or await bot.fetch_user(int(row["user_id"]))
-            card = embed("Recordatorio de Galaxy Pro", str(row["message"]), color=discord.Color.blurple())
+            card = embed("Recordatorio de WatherMc", str(row["message"]), color=discord.Color.blurple())
             card.add_field(name="Programado", value=f"<t:{int(row['due_at'])}:F>", inline=False)
             await user.send(embed=card)
         except discord.Forbidden:
@@ -2292,7 +2285,7 @@ async def anuncio(interaction: discord.Interaction, titulo: str, mensaje: str, c
         card.set_author(name=interaction.guild.name, icon_url=interaction.guild.icon.url)
     else:
         card.set_author(name=interaction.guild.name)
-    card.set_footer(text=f"Publicado por {interaction.user.display_name} · Galaxy Pro")
+    card.set_footer(text=f"Publicado por {interaction.user.display_name} · WatherMc")
     await destination.send(embed=card)
     await interaction.response.send_message(f"Anuncio publicado en {destination.mention}.", ephemeral=True)
 
@@ -2361,13 +2354,13 @@ async def ayuda(interaction: discord.Interaction) -> None:
 
 @bot.command(name="help")
 async def prefix_help(ctx: commands.Context) -> None:
-    await ctx.send(embed=embed("Galaxy Pro | Ayuda", "Usa /ayuda para ver los sistemas y comandos. Comandos de prefijo: !help y !status.", guild_id=ctx.guild.id if ctx.guild else None))
+    await ctx.send(embed=embed("WatherMc | Ayuda", "Usa /ayuda para ver los sistemas y comandos. Comandos de prefijo: !help y !status.", guild_id=ctx.guild.id if ctx.guild else None))
 
 
 
 @bot.command(name="status")
 async def prefix_status(ctx: commands.Context) -> None:
-    await ctx.send(embed=embed("Estado de Galaxy Pro", f"En línea en **{len(bot.guilds)}** servidor(es). Latencia: **{round(bot.latency * 1000)} ms**.", guild_id=ctx.guild.id if ctx.guild else None))
+    await ctx.send(embed=embed("Estado de WatherMc", f"En línea en **{len(bot.guilds)}** servidor(es). Latencia: **{round(bot.latency * 1000)} ms**.", guild_id=ctx.guild.id if ctx.guild else None))
 
 
 
@@ -2404,11 +2397,11 @@ def role_hierarchy_error(interaction: discord.Interaction, role: discord.Role) -
     return None
 
 
-@bot.tree.command(name="ping", description="Muestra la latencia de Galaxy Pro.")
+@bot.tree.command(name="ping", description="Muestra la latencia de WatherMc.")
 async def ping(interaction: discord.Interaction) -> None:
     latency = round(bot.latency * 1000)
     card = embed(
-        "Conexión de Galaxy Pro",
+        "Conexión de WatherMc",
         f"**Latencia de Discord:** {latency} ms\n**Estado:** {'Óptimo' if latency < 150 else 'Conectado'}",
         guild_id=interaction.guild.id if interaction.guild else None,
     )
@@ -2422,7 +2415,7 @@ async def botinfo(interaction: discord.Interaction) -> None:
     hours, remainder = divmod(remainder, 3600)
     minutes, seconds = divmod(remainder, 60)
     card = embed(
-        "Galaxy Pro · Información",
+        "WatherMc · Información",
         f"**Versión de discord.py:** {discord.__version__}\n"
         f"**Servidores:** {len(bot.guilds):,}\n"
         f"**Usuarios aproximados:** {sum(g.member_count or 0 for g in bot.guilds):,}\n"
