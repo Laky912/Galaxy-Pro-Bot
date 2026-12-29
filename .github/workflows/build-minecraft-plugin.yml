@@ -13,6 +13,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check bot syntax
+        run: python -m py_compile bot.py
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
