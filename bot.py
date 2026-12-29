@@ -64,13 +64,13 @@ EMOJI = {
     "topn5": "<:topn5:1583947211736088756>",
     "boost": "<a:Boost:1583947311632097371>",
     "tiktok": "<:TIKTOK:1583947420537196786>",
-    "ban": "<:ban~1:1583947628243325080>",
+    "ban": "<:ban_1:1583947628243325080>",
     "exclam": "<a:exclam:1583947722254319647>",
     "avisos": "<:avisos:1583947791808598056>",
     "media": "<:media:1583947900705181726>",
     "discord": "<:Discord:1583947961174466580>",
     "ohyea": "<a:OhYea:1584038720401702942>",
-    "cohete": "<:cohete~2:1584038781437214761>",
+    "cohete": "<:cohete_2:1584038781437214761>",
     "minecraft": "<:minecraft:1584038867055673344>",
     "fire": "<a:Fire:1584038972911263754>",
     "mario": "<a:mario:1584039072257806346>",
@@ -105,11 +105,11 @@ DEFAULT_WORDS = [
 
 TICKET_CATEGORIES = [
     ("soporte", "Soporte general", "Dudas, problemas o ayuda.", "<:bienvenida:1583945463407845517>", "Cuéntanos qué necesitas."),
-    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "<:ban~1:1583947628243325080>", "Describe el error o la conducta e incluye pruebas."),
+    ("reporte", "Reportar bug / usuario", "Errores, trampas o conductas indebidas.", "<:ban_1:1583947628243325080>", "Describe el error o la conducta e incluye pruebas."),
     ("media", "Media", "Creadores, contenido y colaboraciones.", "<:media:1583947900705181726>", "Incluye tus redes, estadísticas o propuesta."),
-    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "<:ban~1:1583947628243325080>", "Explica el motivo de tu solicitud."),
+    ("staff", "Contactar con Staff", "Hablar directamente con administración.", "<:ban_1:1583947628243325080>", "Explica el motivo de tu solicitud."),
     ("tienda", "Tienda y compras", "Pagos, rangos y productos.", "<:tienda:1583945814970212422>", "Indica qué compraste y cuándo."),
-    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "<:ban~1:1583947628243325080>", "Indica tu sanción y explica por qué solicitas revisarla."),
+    ("apelacion", "Apelación", "Solicitudes para revisar una sanción.", "<:ban_1:1583947628243325080>", "Indica tu sanción y explica por qué solicitas revisarla."),
     ("alianza", "Alianzas", "Propuestas de colaboración.", "<:Bedrock:1583946330873790567>", "Presenta tu servidor o proyecto."),
     ("otro", "Otro asunto", "Cualquier otra consulta.", "<:ojos:1583946276695973959>", "Describe brevemente tu consulta."),
 ]
@@ -642,7 +642,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message("Ticket liberado. Otro miembro del equipo puede reclamarlo.")
         await send_log(interaction.guild, "Ticket liberado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:ban~1:1583947628243325080>", custom_id="wathermc:ticket-close")
+    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:ban_1:1583947628243325080>", custom_id="wathermc:ticket-close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -840,7 +840,7 @@ class SuggestionView(discord.ui.View):
         card.set_field_at(0, name="Votos", value=f" {yes}  ·   {no}", inline=False) if card.fields else card.add_field(name="Votos", value=f" {yes}  ·   {no}", inline=False)
         await interaction.response.edit_message(embed=card, view=self)
 
-    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:ban~1:1583947628243325080>", custom_id="wathermc:suggest-yes")
+    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:ban_1:1583947628243325080>", custom_id="wathermc:suggest-yes")
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, 1)
 
@@ -1759,7 +1759,7 @@ async def ticket_personalizar(
         current["description"] = descripcion[:100]
     if emoji is not None:
         clean_emoji = emoji.strip()
-        custom_match = re.fullmatch(r"<a?:[A-Za-z0-9_~]+:[0-9]{15,22}>", clean_emoji)
+        custom_match = re.fullmatch(r"<a?:[A-Za-z0-9_]+:[0-9]{15,22}>", clean_emoji)
         if not clean_emoji or (("<" in clean_emoji or ">" in clean_emoji) and not custom_match):
             return await interaction.response.send_message("Indica un emoji Unicode o una mención válida de emoji personalizado de Discord.", ephemeral=True)
         current["emoji"] = clean_emoji[:100]
