@@ -128,18 +128,6 @@ def database() -> sqlite3.Connection:
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, xp INTEGER NOT NULL DEFAULT 0,
                 level INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,user_id)
             );
-           CREATE TABLE IF NOT EXISTS economy_jobs(
-                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                profession TEXT NOT NULL DEFAULT 'repartidor',
-                xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY(guild_id,user_id)
-            );
-           CREATE TABLE IF NOT EXISTS economy_transactions(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                amount INTEGER NOT NULL, description TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS reminders(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
@@ -1315,7 +1303,7 @@ CONFIG_GROUPS = {
     "bienvenidas": {
         "label": "Bienvenidas y despedidas",
         "description": "Canales y mensajes automáticos.",
-        "keys": ["canal_bienvenidas", "texto_bienvenida", "canal_despedidas", "texto_despedida", "canal_boost", "texto_boost"],
+        "keys": ["canal_bienvenidas", "texto_bienvenida", "canal_despedidas", "texto_despedida"],
     },
     "seguridad": {
         "label": "Seguridad y AutoMod",
