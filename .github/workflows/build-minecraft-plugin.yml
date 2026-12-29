@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "minecraft-plugin/**"
+      - "bot.py"
       - ".github/workflows/build-minecraft-plugin.yml"
   workflow_dispatch:
 
