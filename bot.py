@@ -240,14 +240,52 @@ async def staff_only(interaction: discord.Interaction) -> bool:
     return True
 
 
-async def send_log(guild: discord.Guild, title: str, description: str) -> None:
+async def send_log(
+    guild: discord.Guild,
+    title: str,
+    description: str,
+    *,
+    color: discord.Color | None = None,
+    actor: discord.abc.User | None = None,
+    target: discord.abc.User | None = None,
+) -> None:
+    """Envía un registro uniforme, legible y con contexto al canal configurado."""
     channel_id = get_setting(guild.id, "logs_channel_id")
     channel = guild.get_channel(int(channel_id)) if channel_id else None
-    if isinstance(channel, discord.TextChannel):
-        try:
-            await channel.send(embed=embed(title, description, guild_id=guild.id))
-        except discord.HTTPException:
-            log.exception("No se pudo enviar un registro al canal de logs")
+    if not isinstance(channel, discord.TextChannel):
+        return
+    lowered = title.casefold()
+    if color is None:
+        if any(word in lowered for word in ("baneado", "expulsado", "eliminado", "bloqueado", "timeout", "automod")):
+            color = discord.Color.orange()
+        elif any(word in lowered for word in ("error", "fall", "rechaz")):
+            color = discord.Color.red()
+        elif any(word in lowered for word in ("abierto", "nuevo", "unido", "asignado", "creado")):
+            color = discord.Color.green()
+        else:
+            color = PURPLE
+    card = discord.Embed(
+        title=title[:256],
+        description=(description or "Sin detalles adicionales.")[:3800],
+        color=color,
+        timestamp=datetime.now(timezone.utc),
+    )
+    if guild.icon:
+        card.set_author(name=f"Registro · {guild.name}", icon_url=guild.icon.url)
+    else:
+        card.set_author(name=f"Registro · {guild.name}")
+    if actor is not None:
+        card.add_field(name="Responsable", value=f"{actor.mention}\n{actor} · ID: {actor.id}", inline=True)
+    if target is not None:
+        card.add_field(name="Usuario afectado", value=f"{target.mention}\n{target} · ID: {target.id}", inline=True)
+    if guild.me:
+        card.set_footer(text="WatherMc · Sistema de registros", icon_url=guild.me.display_avatar.url)
+    else:
+        card.set_footer(text="WatherMc · Sistema de registros")
+    try:
+        await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        log.exception("No se pudo enviar un registro al canal de logs")
 
 
 def normalize_text(value: str) -> str:
@@ -1065,8 +1103,31 @@ async def setup_logs(interaction: discord.Interaction, canal: discord.TextChanne
     if not await staff_only(interaction):
         return
     set_setting(interaction.guild.id, "logs_channel_id", canal.id)
-    await interaction.response.send_message(f"Los registros se enviarán a {canal.mention}.", ephemeral=True)
-
+    guild = interaction.guild
+    preview = discord.Embed(
+        title="Sistema de registros activado",
+        description=(
+            "Este canal recibirá los eventos importantes del servidor con un formato uniforme.\n\n"
+            "**Eventos registrados**\n"
+            "• Entradas y salidas de miembros\n"
+            "• Mensajes editados y eliminados\n"
+            "• Tickets: apertura, reclamación, liberación y cierre\n"
+            "• Acciones de moderación y cambios de configuración\n"
+            "• AutoMod y actividad administrativa"
+        ),
+        color=PURPLE,
+        timestamp=datetime.now(timezone.utc),
+    )
+    if guild.icon:
+        preview.set_author(name=f"WatherMc · {guild.name}", icon_url=guild.icon.url)
+    else:
+        preview.set_author(name=f"WatherMc · {guild.name}")
+    preview.set_footer(text="WatherMc · Sistema de registros")
+    await canal.send(embed=preview)
+    await interaction.response.send_message(
+        f"Canal de registros configurado: {canal.mention}. He enviado una vista previa del formato.",
+        ephemeral=True,
+    )
 
 @setup_group.command(name="automod", description="Activa AutoMod y elige qué filtros utilizar.")
 @app_commands.describe(canal_avisos="Canal para las advertencias", palabras="Filtrar insultos y palabras configuradas", invitaciones="Bloquear invitaciones de Discord", enlaces="Bloquear enlaces externos")
