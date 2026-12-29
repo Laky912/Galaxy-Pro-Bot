@@ -760,7 +760,7 @@ intents.members = True
 intents.message_content = True
 intents.invites = True
 
-class GalaxyProBot(commands.Bot):
+class WatherMcBot(commands.Bot):
     async def setup_hook(self) -> None:
         database()
         self.add_view(TicketPanelView())
@@ -779,7 +779,7 @@ class GalaxyProBot(commands.Bot):
             log.info("Sincronizados %s comandos globales", len(synced))
 
 
-bot = GalaxyProBot(
+bot = WatherMcBot(
     command_prefix=commands.when_mentioned_or(PREFIX),
     intents=intents,
     case_insensitive=True,
