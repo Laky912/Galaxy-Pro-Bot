@@ -1,0 +1,10 @@
+# Configura un webhook creado en el canal de registros de Discord.
+# Mantén esta URL privada y no la compartas.
+webhook-url: ""
+server-name: "Minecraft"
+events:
+  server-start-stop: true
+  player-join: true
+  player-quit: true
+  player-chat: true
+  player-death: true
