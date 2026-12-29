@@ -90,6 +90,7 @@ EMOJI = {
     "legacy_verified": "<:verificated:1496927874781941911>",
     "legacy_bedrock": "<:bedrock:1582418415841185893>",
     "legacy_aldeano": "<:aldeano:1467261515160879306>",
+    "legacy_clock": "<:Zreloj:1467261539751956601>",
 }
 
 logging.basicConfig(
