@@ -2323,6 +2323,28 @@ async def serverinfo(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(embed=card, ephemeral=True)
 
 
+@bot.tree.command(name="tienda-panel", description="Publica el panel de la tienda oficial de Minecraft.")
+@app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.describe(canal="Canal donde se publicará el panel", enlace="URL de tu tienda oficial", descripcion="Texto que aparecerá en el panel")
+async def tienda_panel(
+    interaction: discord.Interaction,
+    canal: discord.TextChannel,
+    enlace: str,
+    descripcion: str = "Consulta los rangos y productos disponibles en nuestra tienda oficial.",
+) -> None:
+    if not enlace.startswith(("https://", "http://")):
+        return await deny(interaction, "Introduce un enlace válido que comience por https://.")
+    card = embed(
+        "<:latambox_cherrybox:1485977945452581015> Tienda WatherMc",
+        descripcion[:3500] + "\\n\\nSelecciona el botón para visitar la tienda.",
+        guild_id=interaction.guild.id,
+    )
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(label="Abrir tienda", url=enlace))
+    await canal.send(embed=card, view=view)
+    await interaction.response.send_message("Panel de tienda publicado en " + canal.mention + ".", ephemeral=True)
+
+
 @bot.tree.command(name="ayuda", description="Muestra los sistemas y comandos de WatherMc.")
 async def ayuda(interaction: discord.Interaction) -> None:
     card = embed(
