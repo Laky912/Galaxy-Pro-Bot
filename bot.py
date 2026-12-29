@@ -1312,8 +1312,8 @@ CONFIG_GROUPS = {
     },
     "comunidad": {
         "label": "Comunidad",
-        "description": "Invitaciones, niveles, sugerencias y economía.",
-        "keys": ["canal_sugerencias", "invitaciones_activadas", "niveles_activados", "economia_activada", "minijuegos_activados"],
+        "description": "Invitaciones, niveles, sugerencias y encuestas.",
+        "keys": ["canal_sugerencias", "invitaciones_activadas", "niveles_activados"],
     },
     "general": {
         "label": "General",
