@@ -2340,7 +2340,7 @@ async def tienda_panel(
         guild_id=interaction.guild.id,
     )
     view = discord.ui.View(timeout=None)
-    view.add_item(discord.ui.Button(label="Abrir tienda", url=enlace))
+    view.add_item(discord.ui.Button(label="Abrir tienda", url=enlace, style=discord.ButtonStyle.link))
     await canal.send(embed=card, view=view)
     await interaction.response.send_message("Panel de tienda publicado en " + canal.mention + ".", ephemeral=True)
 
