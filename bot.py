@@ -128,29 +128,13 @@ def database() -> sqlite3.Connection:
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, xp INTEGER NOT NULL DEFAULT 0,
                 level INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,user_id)
             );
-            CREATE TABLE IF NOT EXISTS economy(
-                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                wallet INTEGER NOT NULL DEFAULT 500, bank INTEGER NOT NULL DEFAULT 0,
-                last_daily INTEGER NOT NULL DEFAULT 0, last_work INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(guild_id,user_id)
-            );
-            CREATE TABLE IF NOT EXISTS economy_inventory(
-                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                item_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(guild_id,user_id,item_key)
-            );
-            CREATE TABLE IF NOT EXISTS economy_jobs(
+           CREATE TABLE IF NOT EXISTS economy_jobs(
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
                 profession TEXT NOT NULL DEFAULT 'repartidor',
                 xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY(guild_id,user_id)
             );
-            CREATE TABLE IF NOT EXISTS economy_cooldowns(
-                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-                action TEXT NOT NULL, expires_at INTEGER NOT NULL,
-                PRIMARY KEY(guild_id,user_id,action)
-            );
-            CREATE TABLE IF NOT EXISTS economy_transactions(
+           CREATE TABLE IF NOT EXISTS economy_transactions(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
                 amount INTEGER NOT NULL, description TEXT NOT NULL,
@@ -341,7 +325,7 @@ def get_ticket_categories(guild_id: int | None = None) -> dict[str, tuple[str, s
             categories[key] = (
                 custom.get("name", key.replace("-", " ").title()),
                 custom.get("description", "Solicitudes y consultas."),
-                custom.get("emoji", "📁"),
+                custom.get("emoji", "<:aldeano:1467261515160879306>"),
                 custom.get("question", "Describe tu solicitud."),
             )
     return categories
@@ -442,7 +426,7 @@ class TicketModal(discord.ui.Modal):
                 f"{prefix}-{self.category_key}-{safe_name or interaction.user.id}"[:95],
                 category=category,
                 overwrites=overwrites,
-                topic=f"Galaxy Pro ticket | owner={interaction.user.id} | type={self.category_key}",
+                topic=f"WatherMc ticket | owner={interaction.user.id} | type={self.category_key}",
                 reason=f"Ticket abierto por {interaction.user}",
             )
         except discord.Forbidden:
@@ -495,13 +479,13 @@ class TicketCategorySelect(discord.ui.Select):
             for key, (label, description, emoji, _question) in categories.items()
         ]
         if not options:
-            options = [discord.SelectOption(label="Soporte general", value="soporte", emoji="❓")]
+            options = [discord.SelectOption(label="Soporte general", value="soporte", emoji="<:emoji_39:1586654988162175048>")]
         super().__init__(
             placeholder="Selecciona el departamento que necesitas",
             min_values=1,
             max_values=1,
             options=options[:25],
-            custom_id="galaxypro:ticket-category",
+            custom_id="wathermc:ticket-category",
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -539,7 +523,7 @@ class TicketControlView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="🙋", custom_id="galaxypro:ticket-claim")
+    @discord.ui.button(label="Reclamar", style=discord.ButtonStyle.success, emoji="<:emoji_39:1586654988162175048>", custom_id="galaxypro:ticket-claim")
     async def claim(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -557,7 +541,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message(f"Ticket reclamado por {interaction.user.mention}.")
         await send_log(interaction.guild, "Ticket reclamado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="🔓", custom_id="galaxypro:ticket-release")
+    @discord.ui.button(label="Liberar", style=discord.ButtonStyle.secondary, emoji="<:bedrock:1582418415841185893>", custom_id="galaxypro:ticket-release")
     async def release(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -575,7 +559,7 @@ class TicketControlView(discord.ui.View):
         await interaction.response.send_message("Ticket liberado. Otro miembro del equipo puede reclamarlo.")
         await send_log(interaction.guild, "Ticket liberado", f"{interaction.channel.mention} · {interaction.user.mention}")
 
-    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="galaxypro:ticket-close")
+    @discord.ui.button(label="Cerrar", style=discord.ButtonStyle.danger, emoji="<:verificated:1496927874781941911>", custom_id="galaxypro:ticket-close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self.check_staff(interaction):
             return
@@ -727,7 +711,7 @@ class GiveawayView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="🎉", custom_id="galaxypro:giveaway-enter")
+    @discord.ui.button(label="Participar", style=discord.ButtonStyle.success, emoji="<:latambox_cherrybox:1485977945452581015>", custom_id="galaxypro:giveaway-enter")
     async def enter(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         giveaway = database().execute(
             "SELECT * FROM giveaways WHERE message_id=?", (interaction.message.id,)
@@ -773,11 +757,11 @@ class SuggestionView(discord.ui.View):
         card.set_field_at(0, name="Votos", value=f"👍 {yes}  ·  👎 {no}", inline=False) if card.fields else card.add_field(name="Votos", value=f"👍 {yes}  ·  👎 {no}", inline=False)
         await interaction.response.edit_message(embed=card, view=self)
 
-    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="👍", custom_id="galaxypro:suggest-yes")
+    @discord.ui.button(label="A favor", style=discord.ButtonStyle.success, emoji="<:verificated:1496927874781941911>", custom_id="galaxypro:suggest-yes")
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, 1)
 
-    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="👎", custom_id="galaxypro:suggest-no")
+    @discord.ui.button(label="En contra", style=discord.ButtonStyle.danger, emoji="<:aldeano:1467261515160879306>", custom_id="galaxypro:suggest-no")
     async def no(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.vote(interaction, -1)
 
@@ -906,21 +890,6 @@ async def on_member_remove(member: discord.Member) -> None:
         card.set_footer(text=f"ID: {member.id} · Galaxy Pro")
         await channel.send(embed=card)
     await send_log(member.guild, "Miembro salió", f"**Usuario:** {member} ({member.id})")
-
-
-@bot.event
-async def on_member_update(before: discord.Member, after: discord.Member) -> None:
-    if before.premium_since is None and after.premium_since is not None:
-        channel_id = get_setting(after.guild.id, "boost_channel_id")
-        channel = after.guild.get_channel(int(channel_id)) if channel_id else None
-        if isinstance(channel, discord.TextChannel):
-            message = get_setting(
-                after.guild.id,
-                "boost_text",
-                "Gracias {user} por impulsar **{server}**. ¡Se agradece muchísimo!",
-            )
-            await channel.send(embed=embed("Nuevo impulso", render_text(message, after), guild_id=after.guild.id))
-        await send_log(after.guild, "Nuevo boost", after.mention)
 
 
 @bot.event
@@ -1103,15 +1072,6 @@ async def setup_goodbye(interaction: discord.Interaction, canal: discord.TextCha
     await interaction.response.send_message(f"Despedidas configuradas en {canal.mention}.", ephemeral=True)
 
 
-@setup_group.command(name="boost", description="Configura los agradecimientos por boosts.")
-async def setup_boost(interaction: discord.Interaction, canal: discord.TextChannel, mensaje: str = "Gracias {user} por impulsar **{server}**. ¡Se agradece muchísimo!") -> None:
-    if not await staff_only(interaction):
-        return
-    set_setting(interaction.guild.id, "boost_channel_id", canal.id)
-    set_setting(interaction.guild.id, "boost_text", mensaje[:1500])
-    await interaction.response.send_message(f"Anuncios de boosts configurados en {canal.mention}.", ephemeral=True)
-
-
 @setup_group.command(name="logs", description="Configura el canal de registros del servidor.")
 async def setup_logs(interaction: discord.Interaction, canal: discord.TextChannel) -> None:
     if not await staff_only(interaction):
@@ -1196,8 +1156,6 @@ CONFIG_OPTIONS = {
     "texto_bienvenida": ("welcome_text", "text"),
     "canal_despedidas": ("goodbye_channel_id", "text_channel"),
     "texto_despedida": ("goodbye_text", "text"),
-    "canal_boost": ("boost_channel_id", "text_channel"),
-    "texto_boost": ("boost_text", "text"),
     "canal_logs": ("logs_channel_id", "text_channel"),
     "canal_sugerencias": ("suggestions_channel_id", "text_channel"),
     "canal_automod": ("automod_channel_id", "text_channel"),
@@ -1213,8 +1171,6 @@ CONFIG_OPTIONS = {
     "max_tickets_abiertos": ("ticket_max_open", "int"),
     "color_embeds": ("embed_color", "color"),
     "color_paneles": ("embed_color", "color"),
-    "economia_activada": ("economy_enabled", "bool"),
-    "minijuegos_activados": ("games_enabled", "bool"),
 }
 
 
@@ -2386,22 +2342,18 @@ async def serverinfo(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(embed=card, ephemeral=True)
 
 
-@bot.tree.command(name="ayuda", description="Muestra todos los sistemas principales de Galaxy Pro.")
+@bot.tree.command(name="ayuda", description="Muestra los sistemas y comandos de WatherMc.")
 async def ayuda(interaction: discord.Interaction) -> None:
     card = embed(
-        "Galaxy Pro | Centro de ayuda",
-        "**Configuración:** /personalizar, /setup tickets, /setup bienvenidas, /setup despedidas, /setup boost, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /config-lista\n"
-        "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /ticket-prioridad, /ticket-mover, /ticket-renombrar, /p-pedir\n"
+        "WatherMc | Centro de ayuda",
+        "**Configuración:** /personalizar, /setup tickets, /setup bienvenidas, /setup despedidas, /setup logs, /setup automod, /setup staff, /setup invitaciones, /setup niveles, /config-lista\n"
+        "**Tickets:** /ticket-panel, /ticket-edit, /ticket-test, /ticket-add, /ticket-remove, /ticket-transfer, /ticket-prioridad, /ticket-mover, /ticket-renombrar\n"
         "**Moderación:** /warn, /warnings, /warnings-reset, /timeout, /untimeout, /kick, /ban, /unban, /unban-list, /limpiar, /purge-user, /purge-bots, /purge-links, /lock, /unlock, /slowmode, /nick, /role-add, /role-remove, /voice-move, /voice-disconnect, /automod-palabras\n"
-        "**Comunidad:** /invites, /topinvites, /sugerencia, /encuesta, /sorteo, /drop, /nivel, /topniveles, /reportar\n"
+        "**Comunidad:** /invites, /sugerencia, /encuesta, /sorteo, /nivel, /reportar\n"
+        "**Minecraft:** plugin WatherMcBridge para enviar eventos del servidor a Discord.\n"
         "**Utilidades:** /ping, /botinfo, /membercount, /avatar, /canalinfo, /roleinfo, /recordatorio, /mis-recordatorios, /cancelar-recordatorio\n"
-        "**Economía:** /balance, /perfil-economia, /daily, /weekly, /monthly, /work, /trabajos, /elegir-trabajo, /ascenso, /beg, /crime, /rob, /interes, /pay, /deposit, /withdraw, /topcoins, /shop, /buy, /inventory, /vender, /abrir-cofre, /usar-pocion, /regalar-item, /historial-economia\n"
-        "**Minijuegos:** /coinflip, /slots, /dice, /rps, /ruleta, /adivina, /trivia, /carrera, /blackjack\n"
-        "**Actividades:** /pescar, /minar, /cazar\n"
-        "**Gestión económica:** /economia-ajustes, /monedas-admin\n"
-        "**Administración:** /anuncio, /autorol\n"
-        "**Información:** /userinfo, /serverinfo, /ayuda\n\n"
-        "Usa /personalizar para abrir el panel interactivo de configuración. También puedes usar los comandos /setup para ajustes rápidos.",
+        "**Administración:** /anuncio, /autorol, /userinfo, /serverinfo, /ayuda\n\n"
+        "Usa /personalizar para abrir el panel de configuración y /setup para los ajustes rápidos.",
         guild_id=interaction.guild.id,
     )
     await interaction.response.send_message(embed=card, ephemeral=True)
